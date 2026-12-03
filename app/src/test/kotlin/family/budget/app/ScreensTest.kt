@@ -3,7 +3,12 @@ package family.budget.app
 import android.Manifest
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -641,6 +646,29 @@ class ScreensTest {
         // Без истории трат вторая линия и пояснение не показываются.
         val empty = Repository(File(tmp.newFolder(), "state.json"), today, preset = { AppState(planned = plan, balanceCents = 250_000, balanceDate = today, manualSettled = settled) })
         assertEquals(0, empty.forecast(empty.state.value, today).usualDailyCents)
+    }
+
+    @Test fun tappingTheChartExplainsTheDay() {
+        // 21 декабря сходятся три операции: вторая зарплата, Kindergeld и оплата отеля — на линии виден только итог.
+        val wife = Planned("wife", "Зарплата жены", 72_000, Schedule(Period.MONTHLY, d("2026-12-21"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME)
+        val hotel = Planned("hotel", "Отели", -60_000, Schedule(Period.ONCE, d("2026-12-21")), Category.TRAVEL)
+        val repo = repository(AppState(planned = plan + wife + hotel, balanceCents = 250_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
+        val day = repo.forecast(repo.state.value, today).days[18]
+        assertEquals(d("2026-12-21"), day.date)
+        assertEquals(setOf("wife", "child", "hotel"), day.events.map { it.planned.id }.toSet())
+
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("График прогноза"))
+        compose.onNodeWithText("Нажмите на график, чтобы увидеть операции любого дня.").assertExists()
+        compose.onNodeWithContentDescription("График прогноза").performTouchInput { click(Offset(width * 18f / 44f, height / 2f)) }
+        compose.onNodeWithText("Итого за день").assertExists()
+        compose.onNodeWithText("+379,00\u00a0€").assertExists()
+        compose.onNodeWithText("+720,00\u00a0€").assertExists()
+        compose.onNodeWithText("Остаток на конец дня:", substring = true).assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Итого за день"))
+        shoot("38-chart-day")
+        compose.onNodeWithText("Скрыть").performClick()
+        compose.onNodeWithText("Итого за день").assertDoesNotExist()
     }
 
     @Test fun importFindsRecurringAndSurvivesRestart() {

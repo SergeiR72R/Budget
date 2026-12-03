@@ -28,8 +28,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +71,8 @@ fun HomeScreen(
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
+    // День, выбранный нажатием на график: под графиком показываются его операции. -1 — ничего не выбрано.
+    var chartDay by rememberSaveable { mutableStateOf(-1) }
     val upcoming = forecast.days.take(45).flatMap { day -> day.events.map { day.date to it } }.take(UPCOMING)
     val balanceKnown = state.balanceDate != null
     // Сегодняшние траты, кроме регулярных платежей: их удобно сравнивать с дневным лимитом.
@@ -180,8 +189,43 @@ fun HomeScreen(
             }
             item {
                 Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
-                BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp))
+                BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp), selected = chartDay, onSelect = { chartDay = it })
                 val usual = forecast.usualDailyCents > 0
+                // В один день может сойтись несколько операций — на линии виден только их итог, а здесь всё по отдельности.
+                val picked = forecast.days.take(45).getOrNull(chartDay)
+                if (picked == null) {
+                    Text("Нажмите на график, чтобы увидеть операции любого дня.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp))
+                } else {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(picked.date.format(dayMonthWeekday), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { chartDay = -1 }, contentPadding = PaddingValues(0.dp)) { Text("Скрыть") }
+                            }
+                            if (picked.events.isEmpty()) Text("Платежей и поступлений по плану в этот день нет.", style = MaterialTheme.typography.bodySmall)
+                            picked.events.forEach { event ->
+                                Row {
+                                    Text(event.planned.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(
+                                        Money.format(event.planned.amountCents, withSign = true), style = MaterialTheme.typography.bodyMedium,
+                                        color = if (event.planned.isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            if (picked.events.size > 1) {
+                                HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                                Row {
+                                    Text("Итого за день", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    Text(Money.format(picked.events.sumOf { it.planned.amountCents }, withSign = true), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                            Text(
+                                "Остаток на конец дня: " + if (usual) "${Money.format(picked.usualBalanceCents)} при обычных тратах, ${Money.format(picked.balanceCents)} без них" else Money.format(picked.balanceCents),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                }
                 if (usual) {
                     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("━ если тратить как обычно", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
@@ -295,9 +339,10 @@ fun warningZoneCents(forecast: Forecast, days: Int): Long =
  * Линия остатка по дням. Пунктир — подушка, ниже которой опускаться нельзя: под ней линия красная,
  * в полосе чуть выше — жёлтая, остальное — зелёное. Если известен привычный темп трат, цветная линия —
  * «если тратить как обычно», а тонкая серая — остаток при одних только платежах плана.
+ * Нажатие или ведение пальцем выбирает день ([onSelect] получает его номер от сегодняшнего).
  */
 @Composable
-fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
+fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier, selected: Int = -1, onSelect: (Int) -> Unit = {}) {
     val points = forecast.days.take(days)
     val ok = MaterialTheme.colorScheme.primary
     val danger = MaterialTheme.colorScheme.error
@@ -307,7 +352,13 @@ fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
     val warningCents = warningZoneCents(forecast, days)
     val planOnly = MaterialTheme.colorScheme.outline
     val usual = forecast.usualDailyCents > 0
-    Canvas(modifier) {
+    val marker = MaterialTheme.colorScheme.onSurface
+    fun dayAt(x: Float, width: Int): Int = (x / width * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1)
+    val touch = Modifier
+        .semantics { contentDescription = "График прогноза" }
+        .pointerInput(points.size) { detectTapGestures { onSelect(dayAt(it.x, size.width)) } }
+        .pointerInput(points.size) { detectHorizontalDragGestures { change, _ -> onSelect(dayAt(change.position.x, size.width)) } }
+    Canvas(modifier.then(touch)) {
         if (points.size < 2) return@Canvas
         val max = maxOf(points.maxOf { it.balanceCents }, warningCents).toFloat()
         val min = minOf(points.minOf { it.usualBalanceCents }, points.minOf { it.balanceCents }, 0L).toFloat()
@@ -344,5 +395,10 @@ fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
         clipRect(top = 0f, bottom = warnY) { drawPath(path, ok, style = stroke) }
         clipRect(top = warnY, bottom = bufferY) { drawPath(path, warn, style = stroke) }
         clipRect(top = bufferY, bottom = size.height) { drawPath(path, danger, style = stroke) }
+        // Выбранный день.
+        points.getOrNull(selected)?.let { day ->
+            drawLine(marker.copy(alpha = 0.5f), Offset(x(selected), 0f), Offset(x(selected), size.height), strokeWidth = 2f)
+            drawCircle(marker, radius = 7f, center = Offset(x(selected), y(day.usualBalanceCents)))
+        }
     }
 }
