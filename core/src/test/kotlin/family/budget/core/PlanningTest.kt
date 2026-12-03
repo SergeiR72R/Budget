@@ -509,3 +509,50 @@ class HabitTest {
         assertTrue(Ledger.add(emptyList(), listOf(extra, child), listOf(salary, benefit)).transactions.all { it.plannedId == null })
     }
 }
+
+class AfterIncomeTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val salary = Planned("salary", "Зарплата", 360_000, Schedule(Period.MONTHLY, d("2026-11-25"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME, matchPayee = "Muster GmbH")
+    private val rent = Planned("rent", "Аренда", -90_000, Schedule(Period.MONTHLY, d("2026-11-27")), Category.HOUSING, matchPayee = "Max Vermieter")
+
+    @Test fun rentPaidByHandNeverComesBeforeDelayedSalary() {
+        // Декабрь 2026: 25–26 праздники, 27-е — воскресенье. Зарплату прогноз ждёт 28-го, аренда по плану 27-го.
+        val today = d("2026-12-03")
+        val november = setOf("rent@2026-11-27")
+        val naive = ForecastEngine.run(today, 100_000, listOf(salary, rent), settled = november, bufferCents = 15_000)
+        assertEquals(d("2026-12-27"), naive.days.first { day -> day.events.any { it.planned.id == "rent" } }.date)
+        assertEquals(d("2026-12-27"), naive.firstBelowBuffer?.date)
+
+        val smart = ForecastEngine.run(today, 100_000, listOf(salary, rent.copy(afterIncome = true)), settled = november, bufferCents = 15_000)
+        val day = smart.days.first { day -> day.events.any { it.planned.id == "rent" } }
+        assertEquals(d("2026-12-28"), day.date)
+        assertEquals(setOf("rent", "salary"), day.events.map { it.planned.id }.toSet())
+        // Ложного провала перед зарплатой больше нет, свободных денег до зарплаты больше ровно на аренду.
+        assertNull(smart.firstBelowBuffer)
+        assertEquals(naive.reservedUntilIncomeCents - 90_000, smart.reservedUntilIncomeCents)
+        // В обычный месяц (зарплата 25-го, аренда 27-го) ничего не меняется.
+        assertEquals(d("2027-01-27"), smart.days.first { it.date > d("2026-12-28") && it.events.any { e -> e.planned.id == "rent" } }.date)
+        // Зарплата уже пришла — аренда остаётся на своей дате.
+        val paid = ForecastEngine.run(d("2026-12-24"), 400_000, listOf(salary, rent.copy(afterIncome = true)), settled = setOf("salary@2026-12-25"))
+        assertEquals(d("2026-12-27"), paid.days.first { it.events.any { e -> e.planned.id == "rent" } }.date)
+    }
+
+    @Test fun manualTransferAfterSalaryIsRecognisedFromHistory() {
+        fun tx(id: String, date: String, cents: Long, payee: String, type: TxType, plannedId: String) =
+            Transaction(id, d(date), cents, payee, type = type, source = TxSource.CSV, plannedId = plannedId, plannedDate = d(date))
+        val salaries = listOf("2026-07-24", "2026-08-25", "2026-09-25", "2026-10-26").mapIndexed { i, date -> tx("s$i", date, 360_000, "Muster GmbH", TxType.SALARY, "salary") }
+        fun rents(vararg dates: String, type: TxType = TxType.TRANSFER) = dates.mapIndexed { i, date -> tx("r$i", date, -90_000, "Max Vermieter", type, "rent") }
+        // Перевод вручную: в день зарплаты или через несколько дней, даты гуляют.
+        assertEquals(true, Ledger.paidAfterIncome(rent, salary, salaries + rents("2026-07-27", "2026-08-25", "2026-09-28", "2026-10-30")))
+        // Постоянное поручение на 27-е (или следующий рабочий день) — банк исполнит его и без зарплаты.
+        assertEquals(false, Ledger.paidAfterIncome(rent, salary, salaries + rents("2026-07-27", "2026-08-27", "2026-09-28", "2026-10-27")))
+        // Списание по договору и платёж до зарплаты — не «после зарплаты».
+        assertEquals(false, Ledger.paidAfterIncome(rent, salary, salaries + rents("2026-07-27", "2026-08-25", "2026-09-28", type = TxType.DIRECT_DEBIT)))
+        assertEquals(false, Ledger.paidAfterIncome(rent, salary, salaries + rents("2026-07-20", "2026-08-25", "2026-09-28")))
+        // Мало истории — не решаем.
+        assertNull(Ledger.paidAfterIncome(rent, salary, salaries + rents("2026-07-27", "2026-08-25")))
+        assertNull(Ledger.paidAfterIncome(salary, salary, salaries))
+        // Зарплата в истории ещё не найдена — тоже рано.
+        assertNull(Ledger.paidAfterIncome(rent, salary, rents("2026-07-27", "2026-08-25", "2026-09-28", "2026-10-30")))
+    }
+}

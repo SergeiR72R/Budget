@@ -226,6 +226,7 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
     var period by remember { mutableStateOf(item.schedule.period) }
     var category by remember { mutableStateOf(item.category) }
     var variable by remember { mutableStateOf(item.variableAmount) }
+    var afterIncome by remember { mutableStateOf(item.afterIncome == true) }
     // Ближайшая дата платежа — понятнее пользователю, чем «опорная дата» расписания.
     val initialNext = remember {
         if (item.isOneTime) item.schedule.anchor
@@ -260,6 +261,7 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
             category = if (income) Category.INCOME else category.takeIf { it.isSpending } ?: Category.OTHER,
             matchPayee = item.matchPayee.ifBlank { name.trim() },
             variableAmount = variable && !once,
+            afterIncome = if (income) null else afterIncome,
             // Новая или перенесённая дата — это первая выплата: раньше неё платёж в прогноз не попадает.
             startDate = if (once) null else if (isNew || nextDate != initialNext) nextDate else item.startDate,
             endDate = null,
@@ -306,6 +308,16 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
         if (!once) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { variable = !variable }) {
             Checkbox(variable, { variable = it })
             Text("Сумма каждый раз разная")
+        }
+        if (!income) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { afterIncome = !afterIncome }) {
+                Checkbox(afterIncome, { afterIncome = it })
+                Text("Плачу сам после зарплаты")
+            }
+            if (afterIncome) Text(
+                "Если зарплата из-за выходных или праздников придёт позже этой даты, прогноз поставит платёж на день зарплаты, а не раньше.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+            )
         }
         FormButtons(saveEnabled = valid, onDismiss = onDismiss, onSave = { onSave(result()) })
         if (!isNew) TextButton(onClick = onDelete) { Text("Удалить платёж", color = MaterialTheme.colorScheme.error) }

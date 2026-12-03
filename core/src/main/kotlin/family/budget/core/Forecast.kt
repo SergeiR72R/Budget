@@ -65,6 +65,8 @@ object ForecastEngine {
     const val ALLOWANCE_WINDOW_DAYS = 35L
     /** Сколько дней ждём операцию, не найденную в выписке, прежде чем считать её отменённой. */
     const val GRACE_DAYS = 6L
+    /** Зарплата «того же месяца» для платежа после зарплаты — ближайшая в пределах стольких дней. */
+    const val AFTER_INCOME_WINDOW_DAYS = 10L
 
     /**
      * @param settled идентификаторы уже состоявшихся операций в виде "plannedId@номинальная-дата", см. [key]
@@ -82,7 +84,9 @@ object ForecastEngine {
         partPaid: Map<String, Long> = emptyMap(),
     ): Forecast {
         val end = today.plusDays(horizonDays)
-        val byDate = HashMap<LocalDate, MutableList<ForecastEvent>>()
+        val mainIncome = Budget.mainIncome(planned)
+        class Pending(val planned: Planned, val date: LocalDate, var actual: LocalDate, val overdue: Boolean, val paid: Long)
+        val pending = ArrayList<Pending>()
         for (p in planned.filter { it.active }) {
             val effective = if (p.isIncome && p.schedule.shift == DayShift.NONE) {
                 p.copy(schedule = p.schedule.copy(shift = DayShift.NEXT_BUSINESS_DAY))
@@ -105,8 +109,20 @@ object ForecastEngine {
                     p.isIncome -> BankDays.shift(today.plusDays(1), DayShift.NEXT_BUSINESS_DAY)
                     else -> today
                 }
-                byDate.getOrPut(actual) { ArrayList() } += ForecastEvent(if (paid == 0L) p else p.copy(amountCents = p.restAfter(paid)), date, overdue, paid)
+                pending += Pending(p, date, actual, overdue, paid)
             }
+        }
+        // Платёж, который делают сами после зарплаты, не может случиться раньше неё: если зарплата этого месяца
+        // ещё не пришла и ожидается позже даты платежа, платёж переезжает на день её прихода.
+        val incomes = pending.filter { it.planned.id == mainIncome?.id }
+        for (e in pending) {
+            if (e.planned.afterIncome != true || e.planned.isIncome) continue
+            val income = incomes.minByOrNull { kotlin.math.abs(ChronoUnit.DAYS.between(it.date, e.date)) } ?: continue
+            if (kotlin.math.abs(ChronoUnit.DAYS.between(income.date, e.date)) <= AFTER_INCOME_WINDOW_DAYS && income.actual > e.actual) e.actual = income.actual
+        }
+        val byDate = HashMap<LocalDate, MutableList<ForecastEvent>>()
+        for (e in pending) {
+            byDate.getOrPut(e.actual) { ArrayList() } += ForecastEvent(if (e.paid == 0L) e.planned else e.planned.copy(amountCents = e.planned.restAfter(e.paid)), e.date, e.overdue, e.paid)
         }
 
         // Разовый платёж за горизонтом обычного окна тоже должен влиять на дневной лимит уже сегодня:
@@ -133,7 +149,6 @@ object ForecastEngine {
             d = d.plusDays(1)
         }
 
-        val mainIncome = Budget.mainIncome(planned)
         val nextMain = days.firstOrNull { day -> day.date > today && day.events.any { it.planned.id == mainIncome?.id } }?.date
 
         val untilIncome = days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())

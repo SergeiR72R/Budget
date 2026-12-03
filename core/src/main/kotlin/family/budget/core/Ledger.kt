@@ -1,6 +1,7 @@
 package family.budget.core
 
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 data class ImportResult(
     val transactions: List<Transaction>,
@@ -76,6 +77,30 @@ object Ledger {
     }
 
     fun settledKeys(transactions: List<Transaction>): Set<String> = transactions.mapNotNullTo(HashSet()) { it.settledKey }
+
+    /**
+     * Платит ли семья этот платёж сама после главного поступления [main] — по истории привязанных операций.
+     * Да, если это всегда перевод, сделанный в день зарплаты или в течение недели после неё, и даты не похожи
+     * на постоянное поручение (его банк исполняет в один и тот же день месяца независимо от зарплаты).
+     * null — истории мало, судить рано.
+     */
+    fun paidAfterIncome(planned: Planned, main: Planned?, transactions: List<Transaction>): Boolean? {
+        if (planned.isIncome || planned.isOneTime || main == null) return null
+        val mine = transactions.filter { it.plannedId == planned.id && !it.partial && it.type != TxType.UNKNOWN }
+        if (mine.size < 3) return null
+        if (mine.any { it.type != TxType.TRANSFER }) return false
+        val incomes = transactions.filter { it.plannedId == main.id }.map { it.date }
+        // Пока сама зарплата не найдена в истории, сравнивать не с чем.
+        if (incomes.size < 3) return null
+        if (!mine.all { tx -> incomes.any { ChronoUnit.DAYS.between(it, tx.date) in 0..AFTER_INCOME_DAYS } }) return false
+        val standingOrder = (1..31).any { day ->
+            mine.all { tx -> tx.date == BankDays.shift(tx.date.withDayOfMonth(minOf(day, tx.date.lengthOfMonth())), DayShift.NEXT_BUSINESS_DAY) }
+        }
+        return !standingOrder
+    }
+
+    /** Сколько дней после поступления платёж ещё считается сделанным «после зарплаты». */
+    const val AFTER_INCOME_DAYS = 7L
 
     /** Сколько уже внесено частями по платежам плана: ключ платежа -> сумма со знаком. */
     fun partPaid(transactions: List<Transaction>): Map<String, Long> =

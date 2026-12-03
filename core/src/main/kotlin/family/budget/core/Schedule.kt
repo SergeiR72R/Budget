@@ -117,6 +117,12 @@ data class Planned(
     val startDate: LocalDate? = null,
     val endDate: LocalDate? = null,
     val owner: String = "",
+    /**
+     * Платёж делается вручную после главного поступления (аренда переводом после зарплаты): если зарплата из-за
+     * выходных или праздников придёт позже даты платежа, прогноз ставит платёж на день её прихода.
+     * null — ещё не определено: решается по истории, см. [Ledger.paidAfterIncome].
+     */
+    val afterIncome: Boolean? = null,
 ) {
     val isIncome: Boolean get() = amountCents > 0
 

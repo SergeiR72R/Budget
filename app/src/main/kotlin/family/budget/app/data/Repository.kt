@@ -56,11 +56,21 @@ class Repository(
     private fun load(today: LocalDate): AppState {
         if (file.exists()) {
             val saved = runCatching { Json.state(JSONObject(file.readText())) }.getOrNull()
-            if (saved != null && !saved.isEmpty) return saved
+            if (saved != null && !saved.isEmpty) return settle(saved)
             // Повреждённый файл не удаляем молча: оставляем копию рядом, чтобы данные можно было спасти.
             if (saved == null) runCatching { file.copyTo(File(file.parentFile, file.name + ".broken"), overwrite = true) }
         }
-        return runCatching(preset).getOrNull() ?: AppState(planned = listOf(defaultBenefit(today)))
+        return runCatching(preset).getOrNull()?.let(::settle) ?: AppState(planned = listOf(defaultBenefit(today)))
+    }
+
+    /**
+     * Доопределить по истории то, чего в сохранённых данных ещё нет: какие платежи семья делает сама
+     * после зарплаты. Уже решённое (в том числе вручную в редакторе платежа) не трогаем.
+     */
+    private fun settle(s: AppState): AppState {
+        val main = Budget.mainIncome(s.planned)
+        val planned = s.planned.map { p -> if (p.afterIncome != null) p else p.copy(afterIncome = Ledger.paidAfterIncome(p, main, s.transactions)) }
+        return if (planned == s.planned) s else s.copy(planned = planned)
     }
 
     @Synchronized
@@ -184,7 +194,8 @@ class Repository(
 
     fun savePlanned(p: Planned) = update { s ->
         val planned = if (s.planned.any { it.id == p.id }) s.planned.map { if (it.id == p.id) p else it } else s.planned + p
-        s.copy(planned = planned, transactions = Ledger.relink(s.transactions, planned, Categorizer(s.learned)))
+        // После привязки прошлых операций видно, платят ли этот платёж сами после зарплаты.
+        settle(s.copy(planned = planned, transactions = Ledger.relink(s.transactions, planned, Categorizer(s.learned))))
     }
 
     fun deletePlanned(id: String) = update { s ->
@@ -229,7 +240,7 @@ class Repository(
                 .map { it.planned }
                 .filter { p -> p.id !in s.dismissedSuggestions && s.planned.none { known -> sameItem(known, p) } }
             summary = ImportSummary(result.added, result.merged, result.skipped, found.size)
-            s.copy(transactions = result.transactions, suggestions = found)
+            settle(s.copy(transactions = result.transactions, suggestions = found))
         }
         return summary
     }

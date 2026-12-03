@@ -26,7 +26,7 @@ object Json {
         .put("id", p.id).put("name", p.name).put("amount", p.amountCents)
         .put("period", p.schedule.period.name).put("anchor", p.schedule.anchor.toString()).put("shift", p.schedule.shift.name)
         .put("category", p.category.name).put("matchPayee", p.matchPayee).put("variable", p.variableAmount).put("active", p.active)
-        .put("owner", p.owner).putOpt("start", p.startDate).putOpt("end", p.endDate)
+        .put("owner", p.owner).putOpt("start", p.startDate).putOpt("end", p.endDate).putOpt("afterIncome", p.afterIncome)
 
     fun planned(o: JSONObject): Planned = Planned(
         id = o.getString("id"),
@@ -40,6 +40,7 @@ object Json {
         startDate = o.date("start"),
         endDate = o.date("end"),
         owner = o.optString("owner"),
+        afterIncome = if (o.has("afterIncome")) o.optBoolean("afterIncome") else null,
     )
 
     fun tx(t: Transaction): JSONObject = JSONObject()

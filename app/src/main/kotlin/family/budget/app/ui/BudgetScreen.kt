@@ -203,7 +203,8 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
                 !p.reduced && p.status == LimitStatus.WARNING && p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · при таком темпе выйдет ${Money.format(p.projectedCents)}"
                 aheadCents > 0 -> "Осталось ${Money.format(p.remainingCents)} · впереди регулярные списания ${Money.format(aheadCents)}"
                 else -> "Осталось ${Money.format(p.remainingCents)} · ${Money.format(p.perDayLeftCents)} в день"
-            } + if (p.reduced) " · по плану ${Money.format(p.plannedLimitCents)}" else ""
+                // Лимит, заданный в настройках, больше того, что сейчас позволяют деньги: показываем оба, чтобы было видно, откуда цифра.
+            } + if (p.reduced) " · ваш лимит ${Money.format(p.plannedLimitCents)} временно урезан" else ""
             Text(note, style = MaterialTheme.typography.bodySmall, color = color)
         } else {
             Text("Лимит не задан — нажмите, чтобы задать", style = MaterialTheme.typography.bodySmall, color = color)
