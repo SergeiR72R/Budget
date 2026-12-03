@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import family.budget.app.ai.Ai
+import family.budget.app.ai.AiAssistant
 import family.budget.app.data.AppState
 import family.budget.app.data.BankSms
 import family.budget.app.data.ImportSummary
@@ -33,6 +35,7 @@ import family.budget.core.Money
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(
@@ -42,12 +45,17 @@ fun SettingsScreen(
     onSetBuffer: (Long) -> Unit,
     importCsv: (String) -> ImportSummary,
     importSms: (List<BankSms>) -> SmsSummary,
+    today: LocalDate,
+    ai: Ai?,
+    assistant: AiAssistant?,
+    unknownPayees: Int,
     onImported: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editBalance by remember { mutableStateOf(false) }
     var editBuffer by remember { mutableStateOf(false) }
+    var editKey by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
@@ -76,6 +84,14 @@ fun SettingsScreen(
     }
     if (editBuffer) {
         AmountEditor("Подушка", state.bufferCents, padding, hint = "Ниже этой суммы остаток опускаться не должен", onDismiss = { editBuffer = false }) { onSetBuffer(it); editBuffer = false }
+        return
+    }
+    if (editKey && ai != null) {
+        TextEditor(
+            "Ключ Groq", "Ключ (начинается с gsk_)", padding, secret = true,
+            hint = "Хранится только на этом телефоне в зашифрованном виде",
+            onDismiss = { editKey = false },
+        ) { ai.setKey(it); editKey = false }
         return
     }
     message?.let { (text, hasSuggestions) ->
@@ -107,8 +123,9 @@ fun SettingsScreen(
         }
         val needReview = state.transactions.count { it.isExpense && it.needsReview }
         Text("Операций в журнале: ${state.transactions.size}" + if (needReview > 0) " · без уверенной категории: $needReview" else "", style = MaterialTheme.typography.bodyMedium)
+        if (ai != null && assistant != null) AiSection(state, ai, assistant, today, unknownPayees, onEditKey = { editKey = true })
         Text(
-            "Дальше по плану: ИИ-анализ и общий бюджет на двух телефонах.",
+            "Дальше по плану: общий бюджет на двух телефонах.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 16.dp),
         )
     }

@@ -24,6 +24,9 @@ data class AppState(
     /** Регулярные платежи, найденные в выписке и ждущие подтверждения. */
     val suggestions: List<Planned> = emptyList(),
     val dismissedSuggestions: Set<String> = emptySet(),
+    /** Последний разбор месяца от ИИ и день, когда он получен. */
+    val aiReport: String = "",
+    val aiReportDate: LocalDate? = null,
 ) {
     val isEmpty: Boolean get() = planned.none { it.id != Repository.BENEFIT_ID } && transactions.isEmpty() && balanceDate == null
 }

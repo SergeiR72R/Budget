@@ -9,11 +9,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
+import family.budget.app.ai.Ai
+import family.budget.app.ai.Groq
 import family.budget.app.data.AppState
 import family.budget.app.data.BankSms
 import family.budget.app.data.Json
@@ -29,6 +32,7 @@ import family.budget.core.Planned
 import family.budget.core.Schedule
 import family.budget.core.Transaction
 import family.budget.core.TxSource
+import family.budget.core.TxType
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -251,6 +255,63 @@ class ScreensTest {
         compose.onNodeWithText("Сумма, €").performTextReplacement("150")
         compose.onNodeWithText("Сохранить").performClick()
         assertEquals(15_000, repo.state.value.limits[Category.ONLINE])
+    }
+
+    /** Подставной ИИ: отвечает заранее заготовленным текстом и запоминает, что у него спросили. */
+    private class FakeAi(private val answers: MutableList<String>) : Ai {
+        val prompts = ArrayList<String>()
+        override var hasKey = false
+        override fun setKey(key: String?) { hasKey = key != null }
+        override fun ask(prompt: String): String { prompts += prompt; return answers.removeAt(0) }
+    }
+
+    @Test fun aiCategoriesAndReport() {
+        fun card(id: String, payee: String, city: String) = Transaction(id, d("2026-12-01"), -1_500, payee, city = city, type = TxType.CARD, source = TxSource.CSV)
+        val journal = listOf(
+            card("a", "KIOSK AM ECK/Hauptstr. 1/Musterstadt/DE", "Musterstadt"),
+            card("b", "KIOSK AM ECK/Hauptstr. 1/Musterstadt/DE", "Musterstadt"),
+            card("c", "ZZ HANDEL 77/Weg 2/Berlin/DE", "Berlin"),
+            // Перевод человеку в ИИ не уходит.
+            Transaction("p", d("2026-12-02"), -5_000, "Erika Mustermann", type = TxType.TRANSFER, source = TxSource.CSV),
+        )
+        val repo = repository(AppState(planned = plan, transactions = journal, balanceCents = 175_000, balanceDate = today, limits = mapOf(Category.LEISURE to 10_000)))
+        val ai = FakeAi(mutableListOf(
+            "Вот ответ: {\"items\":[{\"i\":0,\"cat\":\"LEISURE\",\"conf\":0.9},{\"i\":1,\"cat\":\"OTHER\",\"conf\":0.4}]}",
+            "- Кафе и досуг: темп выше лимита, сократите на 20 €.\n- До зарплаты денег на регулярные списания хватает.",
+        ))
+        compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.SETTINGS, ai) } }
+        compose.onNodeWithText("Ввести ключ Groq").performScrollTo().performClick()
+        compose.onNodeWithText("Ключ (начинается с gsk_)").performTextReplacement("gsk_test")
+        compose.onNodeWithText("Сохранить").performClick()
+        assertTrue(ai.hasKey)
+
+        compose.onNodeWithText("Определить категории: 2").performScrollTo().performClick()
+        compose.waitUntil(5_000) { ai.prompts.size == 1 && repo.state.value.learned.isNotEmpty() }
+        // В запросе только названия и города: ни сумм, ни улиц, ни имён.
+        assertTrue("0. KIOSK AM ECK | Musterstadt" in ai.prompts[0])
+        assertTrue("1. ZZ HANDEL 77 | Berlin" in ai.prompts[0])
+        assertTrue("Mustermann" !in ai.prompts[0] && "Hauptstr" !in ai.prompts[0] && "15" !in ai.prompts[0].substringAfter("без пояснений"))
+        val state = repo.state.value
+        assertEquals(listOf(Category.LEISURE, Category.LEISURE), state.transactions.filter { it.id in setOf("a", "b") }.map { it.category })
+        assertEquals(mapOf("KIOSK AM ECK" to Category.LEISURE), state.learned)
+        // Неуверенный ответ остаётся подсказкой: операция по-прежнему ждёт проверки.
+        assertTrue(state.transactions.first { it.id == "c" }.needsReview)
+
+        compose.onNodeWithText("Разбор месяца").performScrollTo().performClick()
+        compose.waitUntil(5_000) { repo.state.value.aiReport.isNotEmpty() }
+        assertTrue("Кафе и досуг: 30.00 / 100.00" in ai.prompts[1])
+        assertTrue("KIOSK" !in ai.prompts[1] && "Mustermann" !in ai.prompts[1])
+        compose.onNodeWithText("Разбор от ИИ", substring = true).performScrollTo()
+        shoot("15-settings-ai")
+        compose.onNodeWithText("Бюджет").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Разбор от ИИ", substring = true))
+        shoot("16-budget-ai")
+
+        // Запросы в том виде, в каком они уходят в Groq, — для ручной проверки на живом сервисе.
+        File("build/outputs/ai").mkdirs()
+        File("build/outputs/ai/categories.json").writeText(Groq.requestBody(ai.prompts[0]))
+        File("build/outputs/ai/report.json").writeText(Groq.requestBody(ai.prompts[1]))
+        assertEquals("ok", Groq.content("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"))
     }
 
     @Test fun smsPermissionIsAskedFirst() {

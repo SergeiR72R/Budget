@@ -19,6 +19,7 @@ import family.budget.core.Schedule
 import family.budget.core.SmsParser
 import family.budget.core.Transaction
 import family.budget.core.TxSource
+import family.budget.core.TxType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,9 @@ import kotlin.math.abs
 data class BankSms(val body: String, val timeMillis: Long, val sender: String? = null)
 
 data class SmsSummary(val messages: Int, val added: Int, val merged: Int, val skipped: Int, val newTransactions: List<Transaction> = emptyList())
+
+/** Получатель без уверенной категории: [key] — ключ для запоминания, наружу уходят только [name] и [city]. */
+data class UnknownPayee(val key: String, val name: String, val city: String)
 
 data class ImportSummary(val added: Int, val merged: Int, val skipped: Int, val suggestions: Int)
 
@@ -106,6 +110,42 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
             },
         )
     }
+
+    /**
+     * Кого отдать ИИ на определение категории: магазины и организации из оплат картой и списаний по договору.
+     * Переводы (там бывают имена людей) и операции без типа сюда не попадают.
+     */
+    fun unknownPayees(limit: Int = 40): List<UnknownPayee> = state.value.transactions.asSequence()
+        .filter { it.isExpense && it.needsReview && (it.type == TxType.CARD || it.type == TxType.DIRECT_DEBIT) }
+        .map { UnknownPayee(Categorizer.payeeKey(it.payee), it.payee.substringBefore('/').trim(), it.city) }
+        .filter { it.key.isNotEmpty() }
+        .distinctBy { it.key }
+        .take(limit)
+        .toList()
+
+    /**
+     * Ответ ИИ: ключ получателя -> категория и уверенность. Уверенные ответы запоминаются для будущих операций;
+     * неуверенные остаются подсказкой, и операция по-прежнему ждёт проверки. Возвращает число изменённых операций.
+     */
+    fun applyAi(answers: Map<String, Pair<Category, Double>>): Int {
+        var changed = 0
+        update { s ->
+            val confident = answers.filterValues { it.second >= Categorizer.REVIEW_THRESHOLD }.mapValues { it.value.first }
+            val learned = confident + s.learned
+            val categorizer = Categorizer(learned)
+            val transactions = s.transactions.map { tx ->
+                if (!tx.needsReview || tx.categorySource == CategorySource.USER || tx.categorySource == CategorySource.PLANNED) return@map tx
+                val answer = answers[Categorizer.payeeKey(tx.payee)]
+                val next = if (answer != null) tx.copy(category = answer.first, categorySource = CategorySource.AI, confidence = answer.second) else categorizer.apply(tx)
+                if (next != tx) changed++
+                next
+            }
+            s.copy(learned = learned, transactions = transactions)
+        }
+        return changed
+    }
+
+    fun setAiReport(text: String, today: LocalDate) = update { it.copy(aiReport = text, aiReportDate = today) }
 
     fun setBuffer(cents: Long) = update { it.copy(bufferCents = cents.coerceAtLeast(0)) }
     fun markSettled(key: String) = update { it.copy(manualSettled = it.manualSettled + key) }

@@ -155,7 +155,8 @@ fun BudgetScreen(
             item { Text("Без лимита", style = MaterialTheme.typography.titleMedium) }
             items(withoutLimit, key = { "free-" + it.category.name }) { p -> LimitRow(p, 0) { category = p.category; sheet = Sheet.CATEGORY } }
         }
-        item { OutlinedButton(onClick = { sheet = Sheet.ALL }, modifier = Modifier.padding(bottom = 16.dp)) { Text("Все операции периода") } }
+        item { OutlinedButton(onClick = { sheet = Sheet.ALL }) { Text("Все операции периода") } }
+        item { AiReportCard(state, Modifier.padding(bottom = 16.dp)) }
     }
 }
 

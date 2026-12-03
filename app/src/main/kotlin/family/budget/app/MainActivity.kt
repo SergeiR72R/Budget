@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import family.budget.app.ai.GroqAi
 import family.budget.app.notify.DailyWorker
 import family.budget.app.sms.SmsInbox
 import family.budget.app.ui.AppRoot
@@ -16,7 +17,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val repository = (application as BudgetApp).repository
         runCatching { DailyWorker.schedule(applicationContext) }
-        setContent { BudgetTheme { AppRoot(repository) } }
+        val ai = GroqAi(applicationContext)
+        setContent { BudgetTheme { AppRoot(repository, ai = ai) } }
     }
 
     override fun onResume() {

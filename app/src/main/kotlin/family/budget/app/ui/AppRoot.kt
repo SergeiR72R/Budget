@@ -22,6 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import family.budget.app.ai.Ai
+import family.budget.app.ai.AiAssistant
 import family.budget.app.data.Repository
 import java.time.LocalDate
 
@@ -53,10 +55,11 @@ fun BudgetTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME) {
+fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME, ai: Ai? = null) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(startTab) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
+    val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
 
     Scaffold(
         bottomBar = {
@@ -100,6 +103,10 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetBuffer = repository::setBuffer,
                 importCsv = repository::importCsv,
                 importSms = { repository.importSms(it) },
+                today = today,
+                ai = ai,
+                assistant = assistant,
+                unknownPayees = remember(state) { repository.unknownPayees().size },
                 onImported = { tab = Tab.RECURRING },
             )
         }

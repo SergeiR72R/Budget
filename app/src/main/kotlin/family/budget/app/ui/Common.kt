@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import family.budget.core.Money
 import java.time.LocalDate
@@ -71,6 +73,27 @@ fun AmountEditor(title: String, initialCents: Long?, padding: PaddingValues, hin
             modifier = Modifier.fillMaxWidth(),
         )
         FormButtons(saveEnabled = parsed != null, onDismiss = onDismiss, onSave = { onConfirm(parsed!!) })
+    }
+}
+
+/** Полноэкранная форма для одной строки текста; [secret] скрывает введённое. */
+@Composable
+fun TextEditor(title: String, label: String, padding: PaddingValues, hint: String = "", secret: Boolean = false, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    BackHandler(onBack = onDismiss)
+    Column(Modifier.padding(padding).padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(label) },
+            supportingText = { if (hint.isNotEmpty()) Text(hint) },
+            singleLine = true,
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FormButtons(saveEnabled = text.isNotBlank(), onDismiss = onDismiss, onSave = { onConfirm(text.trim()) })
     }
 }
 
