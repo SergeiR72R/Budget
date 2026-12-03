@@ -27,6 +27,8 @@ data class AppState(
     /** Последний разбор месяца от ИИ и день, когда он получен. */
     val aiReport: String = "",
     val aiReportDate: LocalDate? = null,
+    /** Телефон семьи, который читает SMS банка (см. SyncEngine.device); остальным об SMS не напоминаем. */
+    val smsDevice: String? = null,
 ) {
     val isEmpty: Boolean get() = planned.none { it.id != Repository.BENEFIT_ID } && transactions.isEmpty() && balanceDate == null
 }

@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +35,7 @@ import java.time.ZoneId
 
 /** Раздел настроек «SMS банка»: разрешение, состояние и загрузка истории. */
 @Composable
-fun SmsSection(state: AppState, importSms: (List<BankSms>) -> SmsSummary) {
+fun SmsSection(state: AppState, importSms: (List<BankSms>) -> SmsSummary, elsewhere: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(SmsInbox.hasPermission(context)) }
@@ -67,7 +68,14 @@ fun SmsSection(state: AppState, importSms: (List<BankSms>) -> SmsSummary) {
     }
 
     Text("SMS банка", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-    if (!granted) {
+    var here by remember { mutableStateOf(false) }
+    if (!granted && elsewhere && !here) {
+        Text(
+            "SMS банка читает другой телефон семьи — остаток и операции приходят оттуда сами. Здесь ничего подключать не нужно.",
+            style = MaterialTheme.typography.bodyMedium, color = muted,
+        )
+        if (SmsInbox.supported(context)) TextButton(onClick = { here = true }) { Text("Читать SMS и на этом телефоне") }
+    } else if (!granted) {
         Text(
             "Приложение разбирает только сообщения «Umsatzwecker» от Sparkasse: по ним обновляется остаток и отмечаются списания. Сообщения остаются на телефоне.",
             style = MaterialTheme.typography.bodyMedium, color = muted,

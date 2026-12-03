@@ -14,8 +14,8 @@ android {
         applicationId = "family.budget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.1"
+        versionCode = 9
+        versionName = "0.8"
     }
 
     // Постоянный ключ подписи лежит вне репозитория (свойство budgetKeystore в ~/.gradle/gradle.properties):
@@ -31,6 +31,14 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+    }
+
+    // sms — основной вариант; nosms — для второго телефона семьи: без разрешений на SMS
+    // (Play Защита блокирует установку из файла приложений, которые читают SMS).
+    flavorDimensions += "edition"
+    productFlavors {
+        create("sms") { dimension = "edition" }
+        create("nosms") { dimension = "edition" }
     }
 
     buildTypes {

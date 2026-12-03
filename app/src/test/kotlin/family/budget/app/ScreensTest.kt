@@ -21,6 +21,7 @@ import family.budget.app.data.AppState
 import family.budget.app.data.BankSms
 import family.budget.app.data.Json
 import family.budget.app.data.Repository
+import family.budget.app.sms.SmsInbox
 import family.budget.app.ui.AppRoot
 import family.budget.app.ui.BudgetTheme
 import family.budget.app.ui.Tab
@@ -332,8 +333,14 @@ class ScreensTest {
     @Test fun smsPermissionIsAskedFirst() {
         val repo = repository()
         compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.SETTINGS) } }
-        compose.onNodeWithText("Разрешить чтение SMS").assertExists()
-        shoot("11-settings-no-sms")
+        if (SmsInbox.supported(ApplicationProvider.getApplicationContext())) {
+            compose.onNodeWithText("Разрешить чтение SMS").assertExists()
+            shoot("11-settings-no-sms")
+        } else {
+            // Вариант для второго телефона: SMS не читает и разрешение не просит.
+            compose.onNodeWithText("Разрешить чтение SMS").assertDoesNotExist()
+            compose.onNodeWithText("SMS банка читает другой телефон семьи", substring = true).assertExists()
+        }
     }
 
     @Test fun tightMonthShowsShortfall() {

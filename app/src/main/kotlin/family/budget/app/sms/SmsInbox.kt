@@ -9,6 +9,7 @@ import family.budget.app.BudgetApp
 import family.budget.app.data.BankSms
 import family.budget.app.data.SmsSummary
 import family.budget.app.notify.Notifier
+import family.budget.app.sync.SyncWorker
 import family.budget.core.Alerts
 import family.budget.core.SmsParser
 import java.time.LocalDate
@@ -19,6 +20,12 @@ object SmsInbox {
     /** При каждом открытии приложения дочитываем недавние сообщения — на случай, если уведомление о новом SMS не дошло. */
     const val RECENT_DAYS = 45L
     const val HISTORY_DAYS = 400L
+
+    /** В варианте приложения без SMS (для второго телефона семьи) разрешение даже не объявлено. */
+    fun supported(context: Context): Boolean = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions.orEmpty().contains(Manifest.permission.READ_SMS)
+    }.getOrDefault(true)
 
     fun hasPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
@@ -52,6 +59,8 @@ object SmsInbox {
             val limits = Alerts.limits(repository.progress(old, today), repository.progress(now, today), repository.period(now, today))
             Notifier.show(context, status + limits)
         }
+        // Новое сразу отправляем второму телефону — даже если приложение сейчас закрыто.
+        if (summary.added + summary.merged > 0) SyncWorker.enqueue(context)
         return summary
     }
 }

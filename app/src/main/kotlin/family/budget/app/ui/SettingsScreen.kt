@@ -31,6 +31,7 @@ import family.budget.app.data.AppState
 import family.budget.app.data.BankSms
 import family.budget.app.data.ImportSummary
 import family.budget.app.data.SmsSummary
+import family.budget.app.sync.SyncEngine
 import family.budget.core.Money
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,12 +51,15 @@ fun SettingsScreen(
     assistant: AiAssistant?,
     unknownPayees: Int,
     onImported: () -> Unit,
+    sync: SyncEngine? = null,
+    smsElsewhere: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editBalance by remember { mutableStateOf(false) }
     var editBuffer by remember { mutableStateOf(false) }
     var editKey by remember { mutableStateOf(false) }
+    var login by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
@@ -94,6 +98,10 @@ fun SettingsScreen(
         ) { ai.setKey(it); editKey = false }
         return
     }
+    if (login && sync != null) {
+        FamilyLogin(sync, padding) { login = false }
+        return
+    }
     message?.let { (text, hasSuggestions) ->
         AlertDialog(
             onDismissRequest = { message = null },
@@ -111,7 +119,8 @@ fun SettingsScreen(
         Setting("Подушка", "${Money.format(state.bufferCents)} — прогноз предупреждает, если остаток опустится ниже") { editBuffer = true }
         Setting("Доходы: зарплата, Kindergeld, пособие", "Сумма, день и дата первой выплаты меняются на вкладке «Платежи»", onClick = onImported)
 
-        SmsSection(state, importSms)
+        SmsSection(state, importSms, smsElsewhere)
+        if (sync != null) FamilySection(sync, onLogin = { login = true })
 
         Text("Выписка Sparkasse", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         Text(

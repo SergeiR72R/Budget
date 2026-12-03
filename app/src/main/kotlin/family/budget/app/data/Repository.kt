@@ -47,6 +47,9 @@ class Repository(
     /** Предустановки для первого запуска: применяются, пока в приложении ещё ничего не заведено. */
     private val preset: () -> AppState? = { null },
 ) {
+    /** Идентификатор этого телефона: им помечается, кто в семье читает SMS банка. */
+    var device: String? = null
+
     private val _state = MutableStateFlow(load(today))
     val state: StateFlow<AppState> = _state.asStateFlow()
 
@@ -219,7 +222,11 @@ class Repository(
                 balanceDate = day(latest),
                 balanceMillis = latest.timeMillis,
             )
-            withBalance.copy(transactions = result.transactions, lastSmsMillis = maxOf(s.lastSmsMillis, bank.last().timeMillis))
+            withBalance.copy(
+                transactions = result.transactions,
+                lastSmsMillis = maxOf(s.lastSmsMillis, bank.last().timeMillis),
+                smsDevice = if (s.smsDevice == null || result.added + result.merged > 0) device ?: s.smsDevice else s.smsDevice,
+            )
         }
         return summary
     }

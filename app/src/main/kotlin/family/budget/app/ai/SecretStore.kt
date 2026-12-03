@@ -11,27 +11,27 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Хранилище ключа ИИ. Значение шифруется ключом из Android Keystore (он не покидает устройство),
+ * Хранилище секретов (ключ ИИ, вход в семейный аккаунт). Значение шифруется ключом из Android Keystore (он не покидает устройство),
  * на диске лежит только шифртекст.
  */
-class SecretStore(context: Context) {
+class SecretStore(context: Context, private val name: String = "ai") {
     private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
-    val present: Boolean get() = prefs.contains(NAME)
+    val present: Boolean get() = prefs.contains(name)
 
     fun put(value: String?) {
         if (value.isNullOrBlank()) {
-            prefs.edit().remove(NAME).apply()
+            prefs.edit().remove(name).apply()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val data = cipher.doFinal(value.toByteArray())
-        prefs.edit().putString(NAME, encode(cipher.iv) + ":" + encode(data)).apply()
+        prefs.edit().putString(name, encode(cipher.iv) + ":" + encode(data)).apply()
     }
 
     fun get(): String? = runCatching {
-        val (iv, data) = prefs.getString(NAME, null)?.split(":") ?: return null
+        val (iv, data) = prefs.getString(name, null)?.split(":") ?: return null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(iv)))
         String(cipher.doFinal(decode(data)))
@@ -57,6 +57,5 @@ class SecretStore(context: Context) {
         const val PROVIDER = "AndroidKeyStore"
         const val ALIAS = "family-budget-secrets"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val NAME = "ai"
     }
 }

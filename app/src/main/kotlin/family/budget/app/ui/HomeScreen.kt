@@ -49,6 +49,8 @@ fun HomeScreen(
     smsConnected: Boolean = true,
     onConnectSms: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
+    /** SMS банка читает другой телефон семьи (или эта версия приложения их не читает). */
+    smsElsewhere: Boolean = false,
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
@@ -100,8 +102,11 @@ fun HomeScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Ждём первое SMS банка", style = MaterialTheme.typography.titleMedium)
-                        Text("Как только придёт сообщение о списании или поступлении, здесь появится остаток и прогноз.")
+                        Text(if (smsElsewhere) "Ждём данные с другого телефона" else "Ждём первое SMS банка", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (smsElsewhere) "Остаток и прогноз появятся, как только телефон, который получает SMS банка, передаст их сюда."
+                            else "Как только придёт сообщение о списании или поступлении, здесь появится остаток и прогноз.",
+                        )
                         TextButton(onClick = { editBalance = true }, contentPadding = PaddingValues(0.dp)) { Text("Ввести остаток вручную") }
                     }
                 }

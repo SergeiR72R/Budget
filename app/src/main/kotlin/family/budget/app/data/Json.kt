@@ -94,6 +94,7 @@ object Json {
         .put("dismissed", JSONArray(s.dismissedSuggestions))
         .put("aiReport", s.aiReport)
         .putOpt("aiReportDate", s.aiReportDate)
+        .putOpt("smsDevice", s.smsDevice)
 
     fun state(o: JSONObject): AppState = AppState(
         planned = o.optJSONArray("planned").mapObjects(::planned),
@@ -115,5 +116,6 @@ object Json {
         dismissedSuggestions = o.optJSONArray("dismissed").strings(),
         aiReport = o.optString("aiReport"),
         aiReportDate = o.date("aiReportDate"),
+        smsDevice = o.text("smsDevice"),
     )
 }

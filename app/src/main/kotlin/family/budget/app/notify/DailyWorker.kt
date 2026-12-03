@@ -19,6 +19,8 @@ class DailyWorker(context: Context, params: WorkerParameters) : Worker(context, 
     override fun doWork(): Result {
         val context = applicationContext
         runCatching { SmsInbox.handle(context, SmsInbox.read(context, SmsInbox.RECENT_DAYS), notify = false) }
+        // Телефон без SMS получает свежие данные из облака.
+        runCatching { (context as BudgetApp).sync.sync() }
         val repository = (context as BudgetApp).repository
         val state = repository.state.value
         if (state.balanceDate == null) return Result.success()

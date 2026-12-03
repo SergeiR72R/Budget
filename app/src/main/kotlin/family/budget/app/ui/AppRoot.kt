@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import family.budget.app.sms.SmsInbox
+import family.budget.app.sync.SyncEngine
 import androidx.compose.ui.graphics.vector.ImageVector
 import family.budget.app.ai.Ai
 import family.budget.app.ai.AiAssistant
@@ -82,13 +83,15 @@ fun BudgetTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME, ai: Ai? = null) {
+fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME, ai: Ai? = null, sync: SyncEngine? = null) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(startTab) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
     val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
     val context = LocalContext.current
     var smsConnected by remember { mutableStateOf(SmsInbox.hasPermission(context)) }
+    // На втором телефоне семьи SMS не нужны: данные приходят синхронизацией.
+    val smsElsewhere = !SmsInbox.supported(context) || (state.smsDevice != null && state.smsDevice != repository.device)
     LifecycleResumeEffect(Unit) {
         smsConnected = SmsInbox.hasPermission(context)
         onPauseOrDispose { }
@@ -125,7 +128,8 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetBalance = { repository.setBalance(it, today) },
                 onMarkSettled = repository::markSettled,
                 onOpenImport = { tab = Tab.SETTINGS },
-                smsConnected = smsConnected,
+                smsConnected = smsConnected || smsElsewhere,
+                smsElsewhere = smsElsewhere && !smsConnected,
                 onConnectSms = {
                     askSms.launch(buildList {
                         add(Manifest.permission.READ_SMS)
@@ -160,6 +164,8 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 assistant = assistant,
                 unknownPayees = remember(state) { repository.unknownPayees().size },
                 onImported = { tab = Tab.RECURRING },
+                sync = sync,
+                smsElsewhere = smsElsewhere,
             )
         }
     }
