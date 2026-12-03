@@ -92,6 +92,15 @@ fun AmountRow(label: String, cents: Long, bold: Boolean = false, modifier: Modif
     }
 }
 
+/** Строка расчёта: сумма со знаком, чтобы было видно, что прибавляется, а что вычитается. */
+@Composable
+fun SignedRow(label: String, cents: Long, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(Money.format(cents, withSign = true), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 /** Полноэкранная форма ввода суммы в евро. [onConfirm] получает центы. */
 @Composable
 fun AmountEditor(title: String, initialCents: Long?, padding: PaddingValues, hint: String = "", onDismiss: () -> Unit, onConfirm: (Long) -> Unit) {

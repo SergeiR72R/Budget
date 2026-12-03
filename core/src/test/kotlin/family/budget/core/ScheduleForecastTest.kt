@@ -109,6 +109,11 @@ class ScheduleForecastTest {
         assertEquals(29_000, f.reservedUntilIncomeCents)
         // Kindergeld приходит 21-го, после обоих списаний, поэтому в свободные деньги не засчитывается.
         assertEquals(200_000 - 29_000 - 15_000, f.freeNowCents)
+        // А к зарплате свободного будет больше — на само пособие: остаток + поступления − платежи − подушка.
+        assertTrue(f.incomeUntilIncomeCents > 0)
+        assertEquals(200_000 + f.incomeUntilIncomeCents - 29_000 - 15_000, f.leftUntilIncomeCents)
+        assertEquals(f.untilIncome.last().balanceCents - 15_000, f.leftUntilIncomeCents)
+        assertTrue(f.allowanceUntilIncomeCents <= f.leftUntilIncomeCents)
         // Потратив всё свободное сегодня, семья всё равно оплатит оба списания и сохранит подушку.
         val after = ForecastEngine.run(d("2026-12-10"), 200_000 - f.freeNowCents, plan + power + school, paid, bufferCents = 15_000)
         assertEquals(15_000, after.days.takeWhile { it.date < d("2026-12-21") }.minOf { it.balanceCents })

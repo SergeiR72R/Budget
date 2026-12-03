@@ -2,6 +2,8 @@ package family.budget.app
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -367,7 +369,7 @@ class SyncTest {
 
         assertTrue(hers.sync.sync())
         compose.waitForIdle()
-        compose.onNodeWithText("1 795,55 €").assertExists()
+        compose.onAllNodesWithText("1 795,55 €").onFirst().assertExists()
         compose.onNodeWithText("Настройки").performClick()
         compose.onNodeWithText("SMS банка читает другой телефон семьи", substring = true).assertExists()
         compose.onNodeWithText("Обновить сейчас").performScrollTo().assertExists()

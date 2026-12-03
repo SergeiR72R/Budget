@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -108,7 +109,7 @@ class ScreensTest {
     @Test fun mainScreens() {
         val repo = repository(AppState(planned = plan, balanceCents = 175_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
         compose.setContent { BudgetTheme { AppRoot(repo, today) } }
-        compose.onNodeWithText("Свободно сейчас").assertExists()
+        compose.onNodeWithText("Свободно до зарплаты").assertExists()
         shoot("02-home")
         compose.onNodeWithText("Календарь").performClick()
         compose.onNodeWithText("Итого за месяц (с сегодняшнего дня)").assertExists()
@@ -199,7 +200,7 @@ class ScreensTest {
         val repo = repository(AppState(planned = plan, balanceCents = 175_000, balanceDate = d("2026-12-01"), manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
         repo.importSms(messages, zone)
         compose.setContent { BudgetTheme { AppRoot(repo, today) } }
-        compose.onNodeWithText("1\u00a0718,60\u00a0€").assertExists()
+        compose.onAllNodesWithText("1\u00a0718,60\u00a0€").onFirst().assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Последние операции"))
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("REWE SAGT"))
         shoot("09-recent")
@@ -355,7 +356,7 @@ class ScreensTest {
     @Test fun tightMonthShowsShortfall() {
         val repo = repository(AppState(planned = plan, balanceCents = 30_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
         compose.setContent { BudgetTheme { AppRoot(repo, today) } }
-        compose.onNodeWithText("Не хватает", substring = true).assertExists()
+        compose.onAllNodesWithText("Не хватает", substring = true).onFirst().assertExists()
         shoot("07-shortfall")
     }
 
@@ -441,6 +442,11 @@ class ScreensTest {
         shoot("26-one-time-list")
         // На главной платёж виден среди ближайших списаний.
         compose.onNodeWithText("Главная").performClick()
+        // Расчёт свободных денег показан целиком, и видно, что разовый платёж в него вошёл.
+        compose.onNodeWithText("в том числе разовые: Жильё в отпуске", substring = true).assertExists()
+        compose.onNodeWithText("Ещё поступит").assertExists()
+        assertEquals(250_000 + after.incomeUntilIncomeCents - after.reservedUntilIncomeCents - 15_000, after.leftUntilIncomeCents)
+        shoot("39-home-calculation")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Жильё в отпуске"))
         shoot("27-one-time-home")
 

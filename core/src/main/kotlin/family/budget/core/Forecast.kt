@@ -44,11 +44,29 @@ data class Forecast(
     val firstUsualBelowBuffer: DayPoint? get() = if (usualDailyCents > 0) days.firstOrNull { it.usualBalanceCents < bufferCents } else null
     val firstNegative: DayPoint? get() = days.firstOrNull { it.balanceCents < 0 }
 
+    /** Дни до главного поступления: по ним считаются «занятые» и свободные деньги. */
+    val untilIncome: List<DayPoint> get() = ForecastEngine.untilIncome(days, nextMainIncome)
+
+    /** Поступления помимо главного, которых ждём до него (зарплата супруги, пособия). */
+    val incomeUntilIncomeCents: Long
+        get() = untilIncome.sumOf { day -> day.events.filter { it.planned.isIncome }.sumOf { it.planned.amountCents } }
+
+    /**
+     * Сколько останется сверх подушки к главному поступлению, если платить только по плану:
+     * остаток + поступления − платежи плана − подушка. Отрицательное — столько не хватает.
+     */
+    val leftUntilIncomeCents: Long
+        get() = startBalanceCents + incomeUntilIncomeCents - reservedUntilIncomeCents - bufferCents
+
     /** «Можно тратить до зарплаты» — дневной лимит, умноженный на дни до главного поступления. */
     val allowanceUntilIncomeCents: Long
         get() {
             val until = nextMainIncome ?: return dailyAllowanceCents * days.size
-            return dailyAllowanceCents * ChronoUnit.DAYS.between(today, until).coerceAtLeast(1)
+            val count = ChronoUnit.DAYS.between(today, until).coerceAtLeast(1)
+            val byRate = dailyAllowanceCents * count
+            // Дневной лимит округлён вниз до цента. Если его определяет именно остаток к зарплате,
+            // показываем этот остаток целиком, без потерянных на округлении центов.
+            return if (leftUntilIncomeCents - byRate in 0 until count) leftUntilIncomeCents else byRate
         }
 }
 
@@ -160,7 +178,7 @@ object ForecastEngine {
 
         val nextMain = days.firstOrNull { day -> day.date > today && day.events.any { it.planned.id == mainIncome?.id } }?.date
 
-        val untilIncome = days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())
+        val untilIncome = untilIncome(days, nextMain)
         val reserved = -untilIncome.sumOf { day -> day.events.filter { !it.planned.isIncome }.sumOf { it.planned.amountCents } }
         // Худшая точка до зарплаты без учёта повседневных трат: всё, что выше подушки в этот день, свободно уже сегодня.
         val free = untilIncome.minOfOrNull { it.balanceCents - bufferCents } ?: 0
@@ -178,6 +196,9 @@ object ForecastEngine {
             usualDailyCents = usualDailyCents,
         )
     }
+
+    fun untilIncome(days: List<DayPoint>, nextMain: LocalDate?): List<DayPoint> =
+        days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())
 
     fun key(plannedId: String, nominalDate: LocalDate): String = "$plannedId@$nominalDate"
 }

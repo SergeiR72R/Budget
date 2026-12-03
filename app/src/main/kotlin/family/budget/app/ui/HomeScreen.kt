@@ -180,10 +180,44 @@ fun HomeScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AmountRow("Отложено на регулярные списания", forecast.reservedUntilIncomeCents)
-                        AmountRow("Подушка", forecast.bufferCents)
+                        // Весь расчёт на виду: строки складываются в итог, и видно, какие платежи в него вошли.
+                        val note = MaterialTheme.typography.bodySmall
+                        val muted = MaterialTheme.colorScheme.outline
+                        val period = forecast.untilIncome
+                        val payday = forecast.nextMainIncome
+                        Text(if (payday != null) "Расчёт до зарплаты ${payday.format(dayMonth)}" else "Расчёт на ближайшие недели", style = MaterialTheme.typography.labelLarge)
+                        AmountRow("Сейчас на счёте", forecast.startBalanceCents)
+                        val income = forecast.incomeUntilIncomeCents
+                        if (income > 0) {
+                            SignedRow("Ещё поступит", income)
+                            Text(period.flatMap { it.events }.filter { it.planned.isIncome }.joinToString(", ") { it.planned.name }, style = note, color = muted, maxLines = 2)
+                        }
+                        SignedRow("Платежи по плану", -forecast.reservedUntilIncomeCents)
+                        val oneTime = period.flatMap { it.events }.filter { it.planned.isOneTime && !it.planned.isIncome }
+                        if (oneTime.isNotEmpty()) {
+                            Text("в том числе разовые: " + oneTime.joinToString(", ") { "${it.planned.name} ${Money.format(-it.planned.amountCents)}" }, style = note, color = muted, maxLines = 3)
+                        }
+                        SignedRow("Подушка", -forecast.bufferCents)
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        AmountRow("Свободно сейчас", forecast.freeNowCents, bold = true)
+                        val left = forecast.leftUntilIncomeCents
+                        if (left < 0) {
+                            AmountRow("Не хватает", -left, bold = true)
+                        } else {
+                            AmountRow(if (payday != null) "Свободно до зарплаты" else "Свободно", left, bold = true)
+                            // Часть свободных денег появится только с поступлениями: до них одной покупкой столько не потратить.
+                            if (forecast.freeNowCents < left) {
+                                val lowest = period.minBy { it.balanceCents }.date
+                                val arrives = period.firstOrNull { day -> day.date > lowest && day.events.any { it.planned.isIncome } }?.date
+                                Text(
+                                    "Из них уже сейчас свободно ${Money.format(forecast.freeNowCents)}" + if (arrives != null) ", остальное — после поступлений ${arrives.format(dayMonth)}." else ".",
+                                    style = note, color = muted,
+                                )
+                            }
+                            // Дневной лимит строже, когда деньги нужны раньше, чем придут поступления, или уже откладываются на платежи после зарплаты.
+                            if (forecast.shortfallCents == 0L && forecast.allowanceUntilIncomeCents < left) {
+                                Text("На траты из них — ${Money.format(forecast.allowanceUntilIncomeCents)}: лимит считается так, чтобы денег хватало в каждый из дней и на платежи после зарплаты.", style = note, color = muted)
+                            }
+                        }
                     }
                 }
             }
