@@ -1,0 +1,78 @@
+package family.budget.core
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+/** Сопоставление фактических операций с планом и склейка SMS с выпиской. */
+object Matcher {
+    const val DATE_WINDOW_DAYS = 6L
+
+    data class PlannedMatch(val planned: Planned, val nominalDate: LocalDate) {
+        val key: String get() = ForecastEngine.key(planned.id, nominalDate)
+    }
+
+    /** Названия совпадают, если одно — начало другого (SMS обрезает до 9 символов) либо совпадают ключи. */
+    fun samePayee(a: String, b: String): Boolean {
+        val ka = Categorizer.payeeKey(a)
+        val kb = Categorizer.payeeKey(b)
+        if (ka.isEmpty() || kb.isEmpty()) return false
+        if (ka == kb) return true
+        val ra = a.uppercase().filter { it.isLetterOrDigit() }
+        val rb = b.uppercase().filter { it.isLetterOrDigit() }
+        val n = minOf(ra.length, rb.length)
+        return n >= 5 && ra.take(n) == rb.take(n)
+    }
+
+    /**
+     * Какому плановому платежу соответствует операция. Сумма: ±3 % (минимум 50 центов) для постоянных,
+     * от −60 % до +150 % для плавающих. Дата: ближайшее несостоявшееся повторение в окне ±6 дней.
+     */
+    fun matchPlanned(tx: Transaction, planned: List<Planned>, settled: Set<String> = emptySet()): PlannedMatch? {
+        val date = tx.purchaseDate ?: tx.date
+        return planned.asSequence()
+            .filter { it.active && (it.amountCents > 0) == (tx.amountCents > 0) && samePayee(tx.payee, it.matchPayee) }
+            .filter { p ->
+                val expected = abs(p.amountCents)
+                val actual = abs(tx.amountCents)
+                if (p.variableAmount) actual * 10 in expected * 4..expected * 25
+                else abs(actual - expected) <= maxOf(expected * 3 / 100, 50)
+            }
+            .flatMap { p ->
+                // Сдвиг на банковский день здесь не нужен: ищем по номинальным датам с запасом.
+                p.copy(schedule = p.schedule.copy(shift = DayShift.NONE))
+                    .occurrences(date.minusDays(DATE_WINDOW_DAYS), date.plusDays(DATE_WINDOW_DAYS))
+                    .map { PlannedMatch(p, it) }
+            }
+            .filter { it.key !in settled }
+            .minByOrNull { abs(ChronoUnit.DAYS.between(it.nominalDate, date)) }
+    }
+
+    /**
+     * Та же операция из другого источника: SMS пришла сразу, строка выписки — через несколько дней.
+     * Название в SMS может быть платёжным процессором («PAYONE Gm.»), поэтому при точном совпадении
+     * суммы и близкой дате название не обязано совпадать — достаточно, чтобы кандидат был единственным.
+     */
+    fun findDuplicate(incoming: Transaction, existing: List<Transaction>): Transaction? {
+        val candidates = existing.filter { e ->
+            e.source != incoming.source && e.amountCents == incoming.amountCents &&
+                abs(ChronoUnit.DAYS.between(e.date, incoming.date)) <= 5
+        }
+        return candidates.firstOrNull { samePayee(it.payee, incoming.payee) } ?: candidates.singleOrNull()
+    }
+
+    /** Склейка: от выписки берём полное название, назначение и тип; от SMS — остаток. Правку пользователя не трогаем. */
+    fun merge(a: Transaction, b: Transaction): Transaction {
+        val csv = if (a.source == TxSource.CSV) a else b
+        val other = if (csv === a) b else a
+        val userEdited = listOf(a, b).firstOrNull { it.categorySource == CategorySource.USER }
+        return csv.copy(
+            id = other.id,
+            balanceAfterCents = other.balanceAfterCents ?: csv.balanceAfterCents,
+            category = userEdited?.category ?: csv.category ?: other.category,
+            categorySource = userEdited?.categorySource ?: if (csv.category != null) csv.categorySource else other.categorySource,
+            confidence = userEdited?.confidence ?: if (csv.category != null) csv.confidence else other.confidence,
+            plannedId = csv.plannedId ?: other.plannedId,
+        )
+    }
+}

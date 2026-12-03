@@ -1,0 +1,139 @@
+package family.budget.core
+
+import java.time.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PlanningTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private var seq = 0
+    private fun tx(date: String, amount: Long, payee: String, type: TxType = TxType.CARD, source: TxSource = TxSource.CSV) =
+        Transaction("t${seq++}", d(date), amount, payee, type = type, source = source)
+
+    private val history = buildList {
+        // Аренда переводом, дата плавает.
+        listOf("06-29", "07-27", "08-25", "09-28", "10-30", "11-27").forEach { add(tx("2026-$it", -90_000, "Max Vermieter", TxType.TRANSFER)) }
+        // Две подписки у одного получателя.
+        listOf("07-13", "08-13", "09-14", "10-13", "11-13").forEach { add(tx("2026-$it", -799, "GOOGLE.YOUTUBE")) }
+        listOf("07-22", "08-24", "09-22", "10-22", "11-23").forEach { add(tx("2026-$it", -1099, "GOOGLE.GOOGLE ONE")) }
+        // Счёт за связь: сумма плавает.
+        listOf("08-04" to -6500L, "09-03" to -3900L, "10-05" to -5100L, "11-04" to -5600L).forEach { (date, a) -> add(tx("2026-$date", a, "Telekom Deutschland GmbH", TxType.DIRECT_DEBIT)) }
+        // Квартальная страховка.
+        listOf("05-14", "08-14", "11-13").forEach { add(tx("2026-$it", -30_000, "DEVK Allgemeine Versicherungs-AG", TxType.DIRECT_DEBIT)) }
+        // Отменённая подписка.
+        listOf("06-09", "07-09", "08-10", "09-09").forEach { add(tx("2026-$it", -4200, "COURSERA.ORG")) }
+        // Зарплата.
+        listOf("06-25", "07-24", "08-25", "09-25", "10-26", "11-25").forEachIndexed { i, date -> add(tx("2026-$date", 360_000L + i * 700, "Muster GmbH", TxType.SALARY)) }
+        // Шум: продукты и парковка — часто и нерегулярно.
+        for (m in 6..11) for (day in listOf(2, 5, 6, 9, 13, 14, 19, 21, 26, 27)) {
+            add(tx("2026-%02d-%02d".format(m, day), -(1500L + (m * 31 + day * 17) * 7919L % 9000), "ALDI SE U. CO. KG"))
+            if (day % 2 == 0) add(tx("2026-%02d-%02d".format(m, day), -600, "PARKHAUS GMBH"))
+        }
+    }
+
+    @Test fun detectsRecurringAndIgnoresNoise() {
+        val found = RecurringDetector.detect(history, asOf = d("2026-12-02")).associateBy { it.planned.name }
+        assertEquals(setOf("Max Vermieter", "GOOGLE.YOUTUBE", "GOOGLE.GOOGLE ONE", "Telekom Deutschland GmbH", "DEVK Allgemeine Versicherungs-AG", "COURSERA.ORG", "Muster GmbH"), found.keys)
+
+        val rent = found.getValue("Max Vermieter").planned
+        assertEquals(-90_000, rent.amountCents)
+        assertEquals(Period.MONTHLY, rent.schedule.period)
+        assertEquals(Category.OTHER, rent.category) // по одному имени жильё не узнать — уточнит назначение платежа или пользователь
+
+        assertEquals(Category.SUBSCRIPTIONS, found.getValue("GOOGLE.YOUTUBE").planned.category)
+        val telekom = found.getValue("Telekom Deutschland GmbH").planned
+        assertTrue(telekom.variableAmount)
+        assertEquals(Category.TELECOM, telekom.category)
+
+        val insurance = found.getValue("DEVK Allgemeine Versicherungs-AG").planned
+        assertEquals(Period.QUARTERLY, insurance.schedule.period)
+        assertEquals(d("2027-02-13"), insurance.schedule.next(d("2026-12-02")))
+
+        assertTrue(found.getValue("COURSERA.ORG").ended)
+        assertFalse(found.getValue("COURSERA.ORG").planned.active)
+
+        val salary = found.getValue("Muster GmbH").planned
+        assertTrue(salary.isIncome)
+        assertEquals(d("2026-12-28"), salary.occurrences(d("2026-12-02"), d("2026-12-31")).single()) // 25–27.12 банк не работает
+    }
+
+    private val youtube = Planned("yt", "YouTube", -799, Schedule(Period.MONTHLY, d("2026-11-13")), Category.SUBSCRIPTIONS, matchPayee = "GOOGLE.YOUTUBE")
+    private val telekom = Planned("tk", "Telekom", -5000, Schedule(Period.MONTHLY, d("2026-11-04")), Category.TELECOM, matchPayee = "Telekom Deutschland GmbH", variableAmount = true)
+
+    @Test fun matchesSmsToPlan() {
+        val plan = listOf(youtube, telekom)
+        // SMS: название обрезано, дата на пару дней позже.
+        val m = assertNotNull(Matcher.matchPlanned(tx("2026-12-15", -799, "GOOGLE.YO", source = TxSource.SMS), plan))
+        assertEquals("yt@2026-12-13", m.key)
+        // Уже отмеченное повторение второй раз не занимается.
+        assertNull(Matcher.matchPlanned(tx("2026-12-15", -799, "GOOGLE.YO"), plan, settled = setOf(m.key)))
+        // Другая сумма у того же получателя — не эта подписка.
+        assertNull(Matcher.matchPlanned(tx("2026-12-15", -1099, "GOOGLE.YO"), plan))
+        // Плавающий счёт: 65 € вместо ожидаемых 50 € всё равно тот же платёж.
+        assertEquals("tk@2026-12-04", Matcher.matchPlanned(tx("2026-12-03", -6500, "Telekom D"), plan)?.key)
+        // Слишком далеко по дате.
+        assertNull(Matcher.matchPlanned(tx("2026-12-24", -799, "GOOGLE.YO"), plan))
+    }
+
+    @Test fun mergesSmsWithStatementLine() {
+        val sms = tx("2026-11-25", -650, "PAYONE Gm", TxType.UNKNOWN, TxSource.SMS).copy(balanceAfterCents = 45_000)
+        val other = tx("2026-11-25", -1250, "DM DROGER", TxType.UNKNOWN, TxSource.SMS)
+        val line = tx("2026-11-27", -650, "MARKT APOTHEKE").copy(purpose = "2026-11-24T16:02", category = Category.DRUGSTORE, confidence = 0.92)
+        val dup = assertNotNull(Matcher.findDuplicate(line, listOf(other, sms)))
+        assertEquals(sms.id, dup.id)
+        val merged = Matcher.merge(dup, line)
+        assertEquals(sms.id, merged.id)
+        assertEquals("MARKT APOTHEKE", merged.payee)
+        assertEquals(45_000, merged.balanceAfterCents)
+        assertEquals(Category.DRUGSTORE, merged.category)
+        // Две одинаковые суммы без совпадения названий — не угадываем.
+        val twin = sms.copy(id = "twin", payee = "SUMUP")
+        assertNull(Matcher.findDuplicate(line, listOf(sms, twin)))
+        // Правка пользователя переживает склейку.
+        val edited = sms.copy(category = Category.CHILD, categorySource = CategorySource.USER, confidence = 1.0)
+        assertEquals(Category.CHILD, Matcher.merge(edited, line).category)
+    }
+
+    @Test fun budgetPeriodAndLimits() {
+        val payday = Schedule(Period.MONTHLY, d("2026-11-25"), DayShift.NEXT_BUSINESS_DAY)
+        val period = BudgetPeriod.around(d("2026-12-10"), payday)
+        assertEquals(BudgetPeriod(d("2026-11-25"), d("2026-12-25")), period)
+        assertEquals(30, period.totalDays)
+        assertEquals(d("2026-12-25"), BudgetPeriod.around(d("2026-12-25"), payday).start)
+
+        val txs = listOf(
+            tx("2026-11-27", -90_000, "Vermieter").copy(category = Category.HOUSING, plannedId = "rent"),
+            tx("2026-11-28", -30_000, "ALDI").copy(category = Category.GROCERIES),
+            tx("2026-12-05", -34_000, "REWE").copy(category = Category.GROCERIES),
+            tx("2026-12-06", -9_000, "AMAZON").copy(category = Category.ONLINE),
+            tx("2026-12-08", 4_000, "AMAZON", TxType.REFUND).copy(category = Category.ONLINE),
+            tx("2026-12-09", -2_000, "Неизвестно"),
+            tx("2026-12-01", 25_900, "Familienkasse").copy(category = Category.INCOME),
+            tx("2026-11-20", -99_999, "ALDI").copy(category = Category.GROCERIES), // прошлый период
+        )
+        val limits = mapOf(Category.HOUSING to 100_000L, Category.GROCERIES to 80_000L, Category.ONLINE to 25_000L, Category.LEISURE to 10_000L)
+        val p = Budget.progress(limits, txs, period, today = d("2026-12-09")).associateBy { it.category }
+
+        assertEquals(64_000, p.getValue(Category.GROCERIES).spentCents)
+        assertEquals(16_000, p.getValue(Category.GROCERIES).remainingCents)
+        assertEquals(LimitStatus.WARNING, p.getValue(Category.GROCERIES).status) // 80 % лимита за половину периода
+        assertEquals(16, p.getValue(Category.GROCERIES).daysLeft)
+        assertEquals(1_000, p.getValue(Category.GROCERIES).perDayLeftCents)
+
+        assertEquals(5_000, p.getValue(Category.ONLINE).spentCents) // возврат уменьшил расход
+        assertEquals(LimitStatus.OK, p.getValue(Category.ONLINE).status)
+
+        val housing = p.getValue(Category.HOUSING)
+        assertEquals(90_000, housing.projectedCents) // регулярный платёж не экстраполируется
+        assertEquals(LimitStatus.WARNING, housing.status)
+
+        assertEquals(2_000, p.getValue(Category.OTHER).spentCents) // без категории -> «Прочее»
+        assertEquals(LimitStatus.OVER, p.getValue(Category.OTHER).status)
+        assertEquals(0, p.getValue(Category.LEISURE).spentCents)
+        assertFalse(Category.INCOME in p)
+    }
+}

@@ -1,0 +1,117 @@
+package family.budget.core
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+data class ForecastEvent(val planned: Planned, val nominalDate: LocalDate, val overdue: Boolean = false)
+
+data class DayPoint(
+    val date: LocalDate,
+    /** Остаток на конец дня. */
+    val balanceCents: Long,
+    val events: List<ForecastEvent>,
+)
+
+data class Forecast(
+    val today: LocalDate,
+    val startBalanceCents: Long,
+    val bufferCents: Long,
+    val days: List<DayPoint>,
+    /** Сколько можно тратить в день, чтобы ни разу не опуститься ниже подушки. 0, если денег уже не хватает. */
+    val dailyAllowanceCents: Long,
+    /** Сколько не хватает до подушки в худший день, если вообще ничего не тратить. 0, если хватает. */
+    val shortfallCents: Long,
+    val nextMainIncome: LocalDate?,
+) {
+    val lowest: DayPoint get() = days.minBy { it.balanceCents }
+    val firstBelowBuffer: DayPoint? get() = days.firstOrNull { it.balanceCents < bufferCents }
+    val firstNegative: DayPoint? get() = days.firstOrNull { it.balanceCents < 0 }
+
+    /** «Можно тратить до зарплаты» — дневной лимит, умноженный на дни до главного поступления. */
+    val allowanceUntilIncomeCents: Long
+        get() {
+            val until = nextMainIncome ?: return dailyAllowanceCents * days.size
+            return dailyAllowanceCents * ChronoUnit.DAYS.between(today, until).coerceAtLeast(1)
+        }
+}
+
+/**
+ * Прогноз остатка по дням.
+ *
+ * Сознательно осторожный: списания ставятся на номинальную дату (банк не спишет раньше, а позже — нам же лучше),
+ * поступления — на следующий банковский день. Просроченные и ещё не пришедшие операции не теряются:
+ * списание считается ожидаемым сегодня, поступление — завтра.
+ */
+object ForecastEngine {
+    const val DEFAULT_HORIZON_DAYS = 90L
+    /** Дневной лимит считаем по ближайшим неделям: дальше прогноз всё равно пересчитается. */
+    const val ALLOWANCE_WINDOW_DAYS = 35L
+    /** Сколько дней ждём операцию, не найденную в выписке, прежде чем считать её отменённой. */
+    const val GRACE_DAYS = 6L
+
+    /**
+     * @param settled идентификаторы уже состоявшихся операций в виде "plannedId@номинальная-дата", см. [key]
+     * @param dailyVariableCents сколько семья тратит в день сверх регулярных списаний (для линии «как сейчас»)
+     */
+    fun run(
+        today: LocalDate,
+        balanceCents: Long,
+        planned: List<Planned>,
+        settled: Set<String> = emptySet(),
+        bufferCents: Long = 15_000,
+        horizonDays: Long = DEFAULT_HORIZON_DAYS,
+        dailyVariableCents: Long = 0,
+    ): Forecast {
+        val end = today.plusDays(horizonDays)
+        val byDate = HashMap<LocalDate, MutableList<ForecastEvent>>()
+        for (p in planned.filter { it.active }) {
+            val effective = if (p.isIncome && p.schedule.shift == DayShift.NONE) {
+                p.copy(schedule = p.schedule.copy(shift = DayShift.NEXT_BUSINESS_DAY))
+            } else p
+            for (date in effective.occurrences(today.minusDays(GRACE_DAYS), end)) {
+                if (key(p.id, date) in settled) continue
+                val overdue = date < today
+                val actual = when {
+                    !overdue -> date
+                    p.isIncome -> BankDays.shift(today.plusDays(1), DayShift.NEXT_BUSINESS_DAY)
+                    else -> today
+                }
+                byDate.getOrPut(actual) { ArrayList() } += ForecastEvent(p, date, overdue)
+            }
+        }
+
+        val days = ArrayList<DayPoint>()
+        var fixedOnly = balanceCents
+        var worstRatePerDay = Long.MAX_VALUE
+        var worstGap = Long.MAX_VALUE
+        var d = today
+        var index = 0L
+        while (d <= end) {
+            val events = byDate[d].orEmpty().sortedBy { it.planned.amountCents }
+            fixedOnly += events.sumOf { it.planned.amountCents }
+            index++
+            if (index <= ALLOWANCE_WINDOW_DAYS) {
+                val room = fixedOnly - bufferCents
+                worstGap = minOf(worstGap, room)
+                worstRatePerDay = minOf(worstRatePerDay, Math.floorDiv(room, index))
+            }
+            days += DayPoint(d, fixedOnly - dailyVariableCents * index, events)
+            d = d.plusDays(1)
+        }
+
+        val mainIncome = planned.filter { it.active && it.isIncome }.maxByOrNull { it.amountCents }
+        val nextMain = days.firstOrNull { day -> day.date > today && day.events.any { it.planned.id == mainIncome?.id } }?.date
+
+        return Forecast(
+            today = today,
+            startBalanceCents = balanceCents,
+            bufferCents = bufferCents,
+            days = days,
+            dailyAllowanceCents = worstRatePerDay.coerceAtLeast(0),
+            shortfallCents = (-worstGap).coerceAtLeast(0),
+            nextMainIncome = nextMain,
+        )
+    }
+
+    fun key(plannedId: String, nominalDate: LocalDate): String = "$plannedId@$nominalDate"
+}
