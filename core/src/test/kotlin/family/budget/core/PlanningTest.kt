@@ -368,3 +368,62 @@ class OneTimePaymentTest {
         assertTrue(after.days.none { day -> day.events.any { it.planned.id == "trip" } })
     }
 }
+
+class ManualLinkTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val salary = Planned("salary", "Зарплата", 300_000, Schedule(Period.MONTHLY, d("2026-11-25"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME, matchPayee = "Muster GmbH")
+    private val rent = Planned("rent", "Аренда", -100_000, Schedule(Period.MONTHLY, d("2026-11-28")), Category.HOUSING, matchPayee = "Max Vermieter")
+    private val trip = Planned("trip", "Жильё в отпуске", -52_000, Schedule(Period.ONCE, d("2026-12-20")), Category.TRAVEL)
+
+    @Test fun salaryMovedByHolidayIsNotExpectedTwice() {
+        // 25 декабря — праздник, зарплата приходит 28-го. После её прихода прогноз не должен ждать её снова.
+        val paid = Transaction("s1", d("2026-12-28"), 300_000, "Muster GmbH", type = TxType.SALARY, source = TxSource.CSV)
+        val linked = Ledger.add(emptyList(), listOf(paid), listOf(salary, rent)).transactions
+        assertEquals("salary", linked.single().plannedId)
+        val forecast = ForecastEngine.run(d("2026-12-29"), 350_000, listOf(salary, rent), settled = Ledger.settledKeys(linked))
+        assertTrue(forecast.days.take(10).none { day -> day.events.any { it.planned.id == "salary" } })
+        assertEquals(d("2027-01-25"), forecast.nextMainIncome)
+    }
+
+    @Test fun twoPartialPaymentsCloseOnePlannedPayment() {
+        val a = Transaction("a", d("2026-12-18"), -20_000, "FEWO NORD", source = TxSource.SMS)
+        val b = Transaction("b", d("2026-12-19"), -30_000, "PAYONE GM", source = TxSource.SMS)
+        val journal = Ledger.add(emptyList(), listOf(a, b), listOf(salary, rent, trip)).transactions
+        // Ни одна из сумм не совпадает с планом — сами не привязались.
+        assertTrue(journal.all { it.plannedId == null })
+        val before = ForecastEngine.run(d("2026-12-19"), 200_000, listOf(salary, rent, trip), settled = Ledger.settledKeys(journal))
+        assertTrue(before.days.any { day -> day.events.any { it.planned.id == "trip" } })
+
+        val open = Matcher.openOccurrences(listOf(salary, rent, trip), income = false, around = d("2026-12-19"))
+        assertEquals("trip" to d("2026-12-20"), open.first().let { it.planned.id to it.nominalDate })
+        assertTrue(open.none { it.planned.isIncome })
+
+        val linked = Ledger.attach(journal, setOf("a", "b"), trip, d("2026-12-20"))
+        assertEquals(listOf("trip@2026-12-20", "trip@2026-12-20"), linked.map { it.settledKey })
+        assertTrue(linked.all { it.category == Category.TRAVEL && it.categorySource == CategorySource.PLANNED })
+        val after = ForecastEngine.run(d("2026-12-19"), 200_000, listOf(salary, rent, trip), settled = Ledger.settledKeys(linked))
+        assertTrue(after.days.none { day -> day.events.any { it.planned.id == "trip" } })
+        assertEquals(before.reservedUntilIncomeCents - 52_000, after.reservedUntilIncomeCents)
+
+        // Привязка переживает правку плана и приход выписки с теми же операциями.
+        assertEquals(linked, Ledger.relink(linked, listOf(salary, rent, trip.copy(amountCents = -55_000))))
+        val csv = Transaction("csv-a", d("2026-12-19"), -20_000, "Ferienwohnung Nordsee GmbH", purpose = "Buchung 123", type = TxType.CARD, source = TxSource.CSV)
+        val merged = Ledger.add(linked, listOf(csv), listOf(salary, rent, trip)).transactions.first { it.id == "a" }
+        assertEquals("trip@2026-12-20", merged.settledKey)
+        assertEquals(Category.TRAVEL, merged.category)
+        assertEquals("Buchung 123", merged.purpose)
+
+        // Отвязка возвращает платёж в прогноз.
+        val detached = Ledger.detach(linked, setOf("a", "b"))
+        assertTrue(detached.all { it.plannedId == null && it.settledKey == null })
+        // …и план больше не забирает операцию сам, даже если сумма и получатель подходят.
+        val exact = Ledger.attach(listOf(a.copy(amountCents = -52_000)), setOf("a"), trip, d("2026-12-20"))
+        val free = Ledger.detach(exact, setOf("a"))
+        assertEquals(null, Ledger.relink(free, listOf(salary, rent, trip)).single().plannedId)
+        assertEquals("trip", Ledger.relink(listOf(a.copy(amountCents = -52_000)), listOf(salary, rent, trip)).single().plannedId)
+
+        // Разовый платёж предлагается и задолго до срока: частями его платят заранее.
+        val early = Matcher.openOccurrences(listOf(salary, rent, trip), income = false, around = d("2026-08-01"))
+        assertTrue(early.any { it.planned.id == "trip" })
+    }
+}

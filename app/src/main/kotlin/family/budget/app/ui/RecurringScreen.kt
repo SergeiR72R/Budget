@@ -48,6 +48,7 @@ import family.budget.core.Money
 import family.budget.core.Period
 import family.budget.core.Planned
 import family.budget.core.Schedule
+import family.budget.core.Transaction
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -136,7 +137,8 @@ fun RecurringScreen(
             items(oneTime, key = { it.id }) { p ->
                 val done = ForecastEngine.key(p.id, p.schedule.anchor) in settled
                 Row(Modifier.fillMaxWidth().clickable { editing = p }.padding(vertical = 6.dp)) {
-                    PlannedSummary(p, today, Modifier.weight(1f), done = done)
+                    val paid = state.transactions.filter { it.plannedId == p.id && it.plannedDate == p.schedule.anchor }
+                    PlannedSummary(p, today, Modifier.weight(1f), done = done, paid = paid)
                 }
                 HorizontalDivider()
             }
@@ -173,7 +175,7 @@ private fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typogr
 private fun EmptyHint(text: String) = Text(text, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
 
 @Composable
-private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier, done: Boolean = false) {
+private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier, done: Boolean = false, paid: List<Transaction> = emptyList()) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         CategoryBadge(p.category)
         Column(Modifier.weight(1f)) {
@@ -183,6 +185,8 @@ private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Mo
             val parts = if (p.isOneTime) listOf(
                 "один раз · ${date.format(fullDate)}",
                 when {
+                    // Закрыт операциями из журнала — показываем, сколькими и на какую сумму (она может отличаться от плана).
+                    paid.isNotEmpty() -> (if (p.isIncome) "получено: " else "оплачено: ") + operations(paid.size) + " на " + Money.format(paid.sumOf { it.amountCents }, withSign = true)
                     done -> if (p.isIncome) "получено" else "оплачено"
                     date < today -> "дата прошла — в банке не найден"
                     date == today -> "сегодня"

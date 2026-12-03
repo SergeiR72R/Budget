@@ -67,6 +67,8 @@ data class Transaction(
     val altId: String? = null,
     /** Номинальная дата планового платежа, который закрыла эта операция. */
     val plannedDate: LocalDate? = null,
+    /** Пользователь сам отвязал операцию от платежа плана — автоматически её больше не привязываем. */
+    val noAutoLink: Boolean = false,
 ) {
     /** Ключ состоявшегося планового платежа для прогноза, см. [ForecastEngine.key]. */
     val settledKey: String? get() = if (plannedId != null && plannedDate != null) ForecastEngine.key(plannedId, plannedDate) else null

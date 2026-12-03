@@ -75,8 +75,15 @@ object ForecastEngine {
             val effective = if (p.isIncome && p.schedule.shift == DayShift.NONE) {
                 p.copy(schedule = p.schedule.copy(shift = DayShift.NEXT_BUSINESS_DAY))
             } else p
+            // Операции привязываются к номинальной дате (25-е), а в календаре платёж стоит на банковском дне (28-е):
+            // состоявшимся считаем платёж, закрытый по любой из двух дат.
+            val shift = effective.schedule.shift
+            val nominalByActual = if (shift == DayShift.NONE) emptyMap() else {
+                effective.schedule.copy(shift = DayShift.NONE).occurrences(today.minusDays(GRACE_DAYS + 10), end).associateBy { BankDays.shift(it, shift) }
+            }
             for (date in effective.occurrences(today.minusDays(GRACE_DAYS), end)) {
                 if (key(p.id, date) in settled) continue
+                if (nominalByActual[date]?.let { key(p.id, it) in settled } == true) continue
                 val overdue = date < today
                 val actual = when {
                     !overdue -> date

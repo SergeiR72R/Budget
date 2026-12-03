@@ -1,5 +1,7 @@
 package family.budget.core
 
+import java.time.LocalDate
+
 data class ImportResult(
     val transactions: List<Transaction>,
     val added: Int,
@@ -73,8 +75,31 @@ object Ledger {
         return tx.copy(category = like.category, categorySource = CategorySource.LEARNED, confidence = 0.85)
     }
 
+    /**
+     * Ручная привязка: операции [ids] объявляются оплатой платежа [planned] на дату [date]. Суммы не сверяются —
+     * платёж считается закрытым целиком, даже если заплачено частями или не ровно столько.
+     */
+    fun attach(transactions: List<Transaction>, ids: Set<String>, planned: Planned, date: LocalDate): List<Transaction> =
+        transactions.map { tx ->
+            if (tx.id !in ids) tx
+            else tx.copy(plannedId = planned.id, plannedDate = date, category = planned.category, categorySource = CategorySource.PLANNED, confidence = 1.0, noAutoLink = false)
+        }
+
+    /** Снять привязку к платежу плана; категория определяется заново по обычным правилам, сама операция больше не привязывается. */
+    fun detach(transactions: List<Transaction>, ids: Set<String>, categorizer: Categorizer = Categorizer()): List<Transaction> =
+        transactions.map { tx ->
+            if (tx.id !in ids || tx.plannedId == null) tx
+            else categorizer.apply(tx.copy(plannedId = null, plannedDate = null, categorySource = CategorySource.NONE, noAutoLink = true))
+        }
+
     private fun link(tx: Transaction, planned: List<Planned>, settled: Set<String>): Transaction {
-        if (tx.plannedId != null) return tx
+        if (tx.plannedId != null) {
+            // Уже привязана (в том числе вручную): категория остаётся от платежа, даже если строка выписки принесла свою.
+            val owner = planned.firstOrNull { it.id == tx.plannedId } ?: return tx
+            return if (tx.categorySource == CategorySource.USER || tx.categorySource == CategorySource.PLANNED) tx
+            else tx.copy(category = owner.category, categorySource = CategorySource.PLANNED, confidence = 1.0)
+        }
+        if (tx.noAutoLink) return tx
         val match = Matcher.matchPlanned(tx, planned, settled) ?: return tx
         val byUser = tx.categorySource == CategorySource.USER
         return tx.copy(

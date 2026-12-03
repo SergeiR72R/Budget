@@ -452,6 +452,85 @@ class ScreensTest {
         assertTrue(repo.forecast(repo.state.value, d("2026-12-09")).days.none { day -> day.events.any { it.planned.id == trip.id } })
     }
 
+    @Test fun pastOperationsCloseOnePlannedPayment() {
+        // Запланировано 520 €, банк списал двумя платежами 200 € и 300 € — ни один сам к плану не подошёл.
+        val trip = Planned("trip", "Жильё в отпуске", -52_000, Schedule(Period.ONCE, d("2026-12-20")), Category.TRAVEL)
+        val repo = repository(AppState(planned = plan + trip, balanceCents = 250_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
+        repo.importSms(listOf(
+            sms("2026-12-01T10:00:00", """
+                Umsatzwecker:
+                FEWO NORD.: -200,00 EUR
+                Neuer Saldo zu Konto *1234: 2.800,00 EUR
+                Ihre Sparkasse
+            """),
+            sms("2026-12-02T10:00:00", """
+                Umsatzwecker:
+                PAYONE GM.: -300,00 EUR
+                Neuer Saldo zu Konto *1234: 2.500,00 EUR
+                Ihre Sparkasse
+            """),
+        ), zone)
+        assertEquals(250_000, repo.state.value.balanceCents)
+        assertTrue(repo.state.value.transactions.all { it.plannedId == null })
+        val before = repo.forecast(repo.state.value, today)
+        assertTrue(before.days.any { day -> day.events.any { it.planned.id == "trip" } })
+
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Все операции"))
+        compose.onNodeWithText("Все операции").performClick()
+        compose.onNodeWithText("Привязать операции к платежу").performClick()
+        compose.onNodeWithText("Ничего не выбрано").assertExists()
+        compose.onNodeWithText("FEWO NORD").performClick()
+        compose.onNodeWithText("PAYONE GM").performClick()
+        compose.onNodeWithText("Выбрано: 2 операции на −500,00\u00a0€").assertExists()
+        shoot("28-journal-select")
+        compose.onNodeWithText("Привязать к платежу").performClick()
+
+        compose.onNodeWithText("К какому платежу привязать?").assertExists()
+        compose.onNodeWithText("Разовые платежи").assertExists()
+        shoot("29-payment-picker")
+        compose.onNodeWithText("Жильё в отпуске").performClick()
+
+        // Обе операции — оплата запланированного платежа: он закрыт целиком, хотя заплачено на 20 € меньше.
+        val linked = repo.state.value.transactions
+        assertEquals(listOf("trip@2026-12-20", "trip@2026-12-20"), linked.map { it.settledKey })
+        assertTrue(linked.all { it.category == Category.TRAVEL })
+        val after = repo.forecast(repo.state.value, today)
+        assertTrue(after.days.none { day -> day.events.any { it.planned.id == "trip" } })
+        assertEquals(before.reservedUntilIncomeCents - 52_000, after.reservedUntilIncomeCents)
+        assertEquals(before.freeNowCents + 52_000, after.freeNowCents)
+        assertEquals(2, compose.onAllNodesWithText("Оплата платежа «Жильё в отпуске»").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Привязать операции к платежу").assertExists()
+        shoot("30-journal-linked")
+
+        // В плане видно, чем платёж оплачен.
+        compose.onNodeWithText("Платежи", substring = true).performClick()
+        compose.onNodeWithText("оплачено: 2 операции на −500,00\u00a0€", substring = true).assertExists()
+        shoot("31-one-time-paid")
+
+        // Карточка операции говорит то же самое; привязку можно снять.
+        compose.onNodeWithText("Главная").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Все операции"))
+        compose.onNodeWithText("Все операции").performClick()
+        compose.onNodeWithText("PAYONE GM").performClick()
+        compose.onNodeWithText("Оплата запланированного платежа").assertExists()
+        compose.onNodeWithText("Платёж закрыт полностью: 2 операции на −500,00\u00a0€, по плану −520,00\u00a0€.").assertExists()
+        shoot("32-operation-linked")
+        compose.onNodeWithText("Отвязать").performClick()
+        compose.onNodeWithText("Привязать к запланированному платежу").assertExists()
+        assertEquals(listOf("trip@2026-12-20"), repo.state.value.transactions.mapNotNull { it.settledKey })
+        // Вторую тоже отвязали — платёж вернулся в прогноз, и сам он операции больше не забирает.
+        repo.unlink(repo.state.value.transactions.mapTo(HashSet()) { it.id })
+        assertEquals(before.reservedUntilIncomeCents, repo.forecast(repo.state.value, today).reservedUntilIncomeCents)
+        repo.savePlanned(trip.copy(amountCents = -30_000))
+        assertTrue(repo.state.value.transactions.all { it.plannedId == null })
+
+        // Отметки переживают запись на диск.
+        val restored = Repository(File(tmp.root, "state.json"), today).state.value
+        assertEquals(repo.state.value, restored)
+        assertTrue(restored.transactions.all { it.noAutoLink })
+    }
+
     @Test fun importFindsRecurringAndSurvivesRestart() {
         val repo = repository()
         val summary = repo.importCsv(csv)

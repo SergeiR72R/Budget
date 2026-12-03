@@ -126,7 +126,10 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
         },
     ) { padding ->
         if (journal) {
-            JournalScreen(state, today, padding, onBack = { journal = false }, onSetCategory = repository::setCategory)
+            JournalScreen(
+                state, today, padding, onBack = { journal = false }, onSetCategory = repository::setCategory,
+                onLink = repository::linkToPlanned, onUnlink = repository::unlink,
+            )
             return@Scaffold
         }
         when (tab) {

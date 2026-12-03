@@ -51,6 +51,23 @@ object Matcher {
     }
 
     /**
+     * Платежи плана, к которым можно привязать операцию вручную: повторения регулярных платежей за [days] дней
+     * до и после [around] и все разовые платежи в пределах года (их часто оплачивают частями задолго до срока).
+     * Ближайшие — первыми. Даты номинальные, как в [matchPlanned].
+     */
+    fun openOccurrences(planned: List<Planned>, income: Boolean, around: LocalDate, days: Long = 40): List<PlannedMatch> =
+        planned.asSequence()
+            .filter { it.active && it.isIncome == income }
+            .flatMap { p ->
+                val window = if (p.isOneTime) 366 else days
+                p.copy(schedule = p.schedule.copy(shift = DayShift.NONE))
+                    .occurrences(around.minusDays(window), around.plusDays(window))
+                    .map { PlannedMatch(p, it) }
+            }
+            .sortedBy { abs(ChronoUnit.DAYS.between(it.nominalDate, around)) }
+            .toList()
+
+    /**
      * Та же операция из другого источника: SMS пришла сразу, строка выписки — через несколько дней.
      * Название в SMS может быть платёжным процессором («PAYONE Gm.»), поэтому при точном совпадении
      * суммы и близкой дате название не обязано совпадать — достаточно, чтобы кандидат был единственным.
@@ -77,6 +94,7 @@ object Matcher {
             confidence = userEdited?.confidence ?: if (csv.category != null) csv.confidence else other.confidence,
             plannedId = csv.plannedId ?: other.plannedId,
             plannedDate = if (csv.plannedId != null) csv.plannedDate else other.plannedDate,
+            noAutoLink = a.noAutoLink || b.noAutoLink,
         )
     }
 }

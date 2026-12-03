@@ -190,6 +190,20 @@ class Repository(
         s.copy(planned = planned, transactions = Ledger.relink(s.transactions, planned, Categorizer(s.learned)))
     }
 
+    /**
+     * Ручная привязка: операции [txIds] — это оплата платежа [plannedId] на дату [date]. Платёж закрывается целиком,
+     * какой бы ни была сумма; прогноз перестаёт его ждать.
+     */
+    fun linkToPlanned(txIds: Set<String>, plannedId: String, date: LocalDate) = update { s ->
+        val planned = s.planned.firstOrNull { it.id == plannedId } ?: return@update s
+        s.copy(transactions = Ledger.attach(s.transactions, txIds, planned, date))
+    }
+
+    /** Снять привязку операций к платежу плана: платёж возвращается в прогноз, если его больше ничто не закрывает. */
+    fun unlink(txIds: Set<String>) = update { s ->
+        s.copy(transactions = Ledger.detach(s.transactions, txIds, Categorizer(s.learned)))
+    }
+
     fun acceptSuggestion(p: Planned) {
         update { it.copy(suggestions = it.suggestions.filterNot { s -> s.id == p.id }) }
         savePlanned(p)

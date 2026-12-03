@@ -49,6 +49,7 @@ object Json {
         .put("pending", t.pending)
         .putOpt("category", t.category?.name).putOpt("balanceAfter", t.balanceAfterCents).putOpt("purchaseDate", t.purchaseDate)
         .putOpt("plannedId", t.plannedId).putOpt("plannedDate", t.plannedDate).putOpt("altId", t.altId)
+        .apply { if (t.noAutoLink) put("noAutoLink", true) }
 
     fun tx(o: JSONObject): Transaction = Transaction(
         id = o.getString("id"),
@@ -68,6 +69,7 @@ object Json {
         plannedId = o.text("plannedId"),
         altId = o.text("altId"),
         plannedDate = o.date("plannedDate"),
+        noAutoLink = o.optBoolean("noAutoLink"),
     )
 
     private fun <T> JSONArray?.mapObjects(f: (JSONObject) -> T): List<T> =
