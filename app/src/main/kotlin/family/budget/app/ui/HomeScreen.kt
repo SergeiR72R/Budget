@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
+import family.budget.core.Budget
 import family.budget.core.DayPoint
 import family.budget.core.Forecast
 import family.budget.core.ForecastEngine
@@ -204,6 +205,14 @@ fun HomeScreen(
                         },
                         style = MaterialTheme.typography.bodySmall, color = lowColor, modifier = Modifier.padding(top = 4.dp),
                     )
+                    // Что в «обычно» не входит — чтобы цифра не казалась заниженной.
+                    remember(state.transactions, today) { Budget.habit(state.transactions, today) }?.let { habit ->
+                        Text(
+                            "Крупные разовые покупки (дороже ${Money.format(habit.largeCents)}) в прогноз не входят" +
+                                if (habit.largeCount > 0) ": за ${habit.days} дн. их было ${habit.largeCount} на ${Money.format(habit.largeTotalCents)}." else ".",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
                 } else {
                     Text("Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}", style = MaterialTheme.typography.bodySmall, color = lowColor)
                 }

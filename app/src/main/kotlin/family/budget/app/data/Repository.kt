@@ -94,7 +94,7 @@ class Repository(
     fun progress(state: AppState, today: LocalDate): List<LimitProgress> {
         val period = period(state, today)
         val planned = Budget.plannedByCategory(state.planned, period)
-        val progress = Budget.progress(state.limits, state.transactions, period, today, planned)
+        val progress = Budget.progress(state.limits, state.transactions, period, today, planned, Budget.habit(state.transactions, today)?.largeCents ?: Long.MAX_VALUE)
         return Budget.fit(progress, spendable(state, today, progress)).sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
     }
 

@@ -14,8 +14,8 @@ android {
         applicationId = "family.budget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.14"
+        versionCode = 16
+        versionName = "0.15"
     }
 
     // Постоянный ключ подписи лежит вне репозитория (свойство budgetKeystore в ~/.gradle/gradle.properties):

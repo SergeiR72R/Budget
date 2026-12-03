@@ -624,15 +624,16 @@ class ScreensTest {
         val settled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")
         val repo = repository(AppState(planned = plan, transactions = history, balanceCents = 250_000, balanceDate = today, manualSettled = settled))
         val forecast = repo.forecast(repo.state.value, today)
-        // Разовая крупная покупка в привычный темп почти не попадает: считается как обычная, 31 покупка по 120 € за 30 дней.
-        assertEquals(12_400, forecast.usualDailyCents)
-        assertEquals(forecast.days[9].balanceCents - 10 * 12_400, forecast.days[9].usualBalanceCents)
+        // Разовая крупная покупка в привычный темп не входит: ровно 120 € в день.
+        assertEquals(12_000, forecast.usualDailyCents)
+        assertEquals(forecast.days[9].balanceCents - 10 * 12_000, forecast.days[9].usualBalanceCents)
         val hit = forecast.firstUsualBelowBuffer!!
         assertTrue(forecast.firstBelowBuffer == null && hit.date > today)
 
         compose.setContent { BudgetTheme { AppRoot(repo, today) } }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Обычно сверх платежей плана", substring = true))
-        compose.onNodeWithText("Обычно сверх платежей плана уходит около 124,00\u00a0€ в день.", substring = true).assertExists()
+        compose.onNodeWithText("Обычно сверх платежей плана уходит около 120,00\u00a0€ в день.", substring = true).assertExists()
+        compose.onNodeWithText("Крупные разовые покупки (дороже 600,00\u00a0€) в прогноз не входят: за 30 дн. их было 1 на 900,00\u00a0€.").assertExists()
         compose.onNodeWithText("остаток опустится ниже подушки", substring = true).assertExists()
         compose.onNodeWithText("━ если тратить как обычно").assertExists()
         shoot("37-chart-usual")

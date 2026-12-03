@@ -453,21 +453,47 @@ class HabitTest {
     private fun buy(day: Int, cents: Long, category: Category = Category.GROCERIES, plannedId: String? = null) =
         Transaction("t$day-$cents", today.minusDays(day.toLong()), -cents, "REWE", category = category, source = TxSource.CSV, plannedId = plannedId)
 
-    @Test fun usualSpendingIgnoresPlanTransfersAndTamesRareBigPurchases() {
+    @Test fun usualSpendingIgnoresPlanTransfersAndRareBigPurchases() {
         // 60 дней по 30 € в день, одна покупка на 2 000 €, аренда по плану и перевод на свой счёт.
         val daily = (1..60).map { buy(it, 3_000) }
         val txs = daily + buy(10, 200_000, Category.TRAVEL) + buy(5, 90_000, Category.HOUSING, plannedId = "rent") + buy(7, 50_000, Category.TRANSFER) +
             Transaction("in", today.minusDays(3), 300_000, "Muster GmbH", category = Category.INCOME)
         val habit = assertNotNull(Budget.habit(txs, today))
         assertEquals(60, habit.days)
-        // Крупная покупка учтена как обычная, поэтому темп — около 30 € в день, а не 63.
-        assertEquals(3_000, habit.capCents)
-        assertEquals(3_050, habit.dailyCents)
+        // Крупная покупка в темп не входит вовсе: ровно 30 € в день, а не 63.
+        assertEquals(15_000, habit.largeCents)
+        assertEquals(3_000, habit.dailyCents)
+        assertEquals(1 to 200_000L, habit.largeCount to habit.largeTotalCents)
+        // Порог растёт вместе с обычным размером покупок: при закупках по 80 € крупная — от 400 €.
+        assertEquals(40_000, Budget.largePurchaseCents(List(20) { 8_000L } + 39_000L))
+        assertEquals(15_000, Budget.largePurchaseCents(emptyList()))
         // Мало истории — оценки нет.
         assertNull(Budget.habit(daily.take(13), today))
         assertNull(Budget.habit(emptyList(), today))
         // Старше 90 дней не считается.
         assertEquals(90, assertNotNull(Budget.habit((1..200).map { buy(it, 3_000) }, today)).days)
+    }
+
+    @Test fun rareBigPurchaseIsSpentButNotProjected() {
+        // Период 25.11–24.12, сегодня 10-й день. Продукты: 9 дней по 20 € и разовая покупка на 600 €.
+        val period = BudgetPeriod(d("2026-11-25"), d("2026-12-25"))
+        val day = d("2026-12-04")
+        val usual = (0..8L).map { Transaction("g$it", period.start.plusDays(it), -2_000, "REWE", category = Category.GROCERIES, confidence = 1.0) }
+        val big = Transaction("big", d("2026-12-01"), -60_000, "METRO", category = Category.GROCERIES, confidence = 1.0)
+        val limits = mapOf(Category.GROCERIES to 150_000L)
+        val naive = Budget.progress(limits, usual + big, period, day).single()
+        val smart = Budget.progress(limits, usual + big, period, day, largeCents = 15_000).single()
+        // Потрачено одинаково — покупка состоялась и в лимит засчитана…
+        assertEquals(78_000, smart.spentCents)
+        assertEquals(naive.spentCents, smart.spentCents)
+        // …но на остаток периода продлевается только обычный темп: 600 + 180 × 30 / 10, а не 780 × 3.
+        assertEquals(78_000L * 30 / 10, naive.projectedCents)
+        assertEquals(60_000 + 18_000L * 30 / 10, smart.projectedCents)
+
+        // В предложенный лимит крупная покупка прошлого месяца тоже не попадает.
+        val history = (1..30L).map { Transaction("h$it", period.start.minusDays(it), -2_000, "REWE", category = Category.GROCERIES, confidence = 1.0) } +
+            Transaction("tv", period.start.minusDays(9), -90_000, "SATURN", category = Category.GROCERIES, confidence = 1.0)
+        assertEquals(mapOf(Category.GROCERIES to 60_000L), Budget.suggestLimits(emptyList(), history, period, incomeCents = 0))
     }
 
     @Test fun salaryWithDifferentAmountIsStillRecognised() {
