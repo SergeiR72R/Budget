@@ -117,7 +117,7 @@ object Budget {
     }
 
     /** Главное поступление — самое крупное из активных; по нему считается бюджетный период. */
-    fun mainIncome(planned: List<Planned>): Planned? = planned.filter { it.active && it.isIncome }.maxByOrNull { it.amountCents }
+    fun mainIncome(planned: List<Planned>): Planned? = planned.filter { it.active && it.isIncome && !it.isOneTime }.maxByOrNull { it.amountCents }
 
     fun period(planned: List<Planned>, today: LocalDate): BudgetPeriod =
         mainIncome(planned)?.let { BudgetPeriod.around(today, it.schedule) }

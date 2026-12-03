@@ -413,6 +413,45 @@ class ScreensTest {
         compose.onNodeWithText("Операций: 4", substring = true).assertExists()
     }
 
+    @Test fun oneTimePaymentIsPlannedAndReserved() {
+        val repo = repository(AppState(planned = plan, balanceCents = 250_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
+        val before = repo.forecast(repo.state.value, today)
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Запланировать платёж"))
+        compose.onNodeWithText("Запланировать платёж").performClick()
+        compose.onNodeWithText("Разовый платёж").assertExists()
+        compose.onNodeWithText("Название").performTextReplacement("Жильё в отпуске")
+        compose.onNodeWithText("Сумма, €").performTextReplacement("600")
+        shoot("25-one-time-form")
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+
+        val trip = repo.state.value.planned.single { it.isOneTime }
+        assertEquals(-60_000, trip.amountCents)
+        assertEquals(today.plusDays(7), trip.schedule.anchor)
+        val after = repo.forecast(repo.state.value, today)
+        assertEquals(before.reservedUntilIncomeCents + 60_000, after.reservedUntilIncomeCents)
+        assertEquals(before.freeNowCents - 60_000, after.freeNowCents)
+        compose.onNodeWithText("Разовые платежи").assertExists()
+        compose.onNodeWithText("через 7 дн. — деньги отложены в прогнозе", substring = true).assertExists()
+        shoot("26-one-time-list")
+        // На главной платёж виден среди ближайших списаний.
+        compose.onNodeWithText("Главная").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Жильё в отпуске"))
+        shoot("27-one-time-home")
+
+        // Банк провёл операцию на ту же сумму под другим названием — план закрыт, резерв снят.
+        repo.importSms(listOf(sms("2026-12-09T10:00:00", """
+            Umsatzwecker:
+            FEWO NORD.: -600,00 EUR
+            Neuer Saldo zu Konto *1234: 1.900,00 EUR
+            Ihre Sparkasse
+        """)), zone)
+        val paid = repo.state.value.transactions.single()
+        assertEquals(trip.id, paid.plannedId)
+        assertEquals(trip.category, paid.category)
+        assertTrue(repo.forecast(repo.state.value, d("2026-12-09")).days.none { day -> day.events.any { it.planned.id == trip.id } })
+    }
+
     @Test fun importFindsRecurringAndSurvivesRestart() {
         val repo = repository()
         val summary = repo.importCsv(csv)

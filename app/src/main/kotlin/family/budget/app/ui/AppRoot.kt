@@ -88,6 +88,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
     var tab by rememberSaveable { mutableStateOf(startTab) }
     // Журнал всех операций открывается поверх вкладки; нажатие на любую вкладку его закрывает.
     var journal by rememberSaveable { mutableStateOf(false) }
+    var createOneTime by rememberSaveable { mutableStateOf(false) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
     val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
     val context = LocalContext.current
@@ -145,6 +146,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                     }.toTypedArray())
                 },
                 onOpenCalendar = { tab = Tab.CALENDAR },
+                onPlanPayment = { createOneTime = true; tab = Tab.RECURRING },
             )
             Tab.BUDGET -> BudgetScreen(
                 state, repository.period(state, today), remember(state, today) { repository.progress(state, today) }, today, padding,
@@ -161,6 +163,8 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onDelete = repository::deletePlanned,
                 onAccept = repository::acceptSuggestion,
                 onDismiss = repository::dismissSuggestion,
+                createOneTime = createOneTime,
+                onCreateHandled = { createOneTime = false },
             )
             Tab.SETTINGS -> SettingsScreen(
                 state, padding,

@@ -21,6 +21,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +58,7 @@ fun HomeScreen(
     /** SMS банка читает другой телефон семьи (или эта версия приложения их не читает). */
     smsElsewhere: Boolean = false,
     onOpenJournal: () -> Unit = {},
+    onPlanPayment: () -> Unit = {},
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
@@ -217,7 +219,12 @@ fun HomeScreen(
             HorizontalDivider()
         }
         if (upcoming.size == UPCOMING) {
-            item { TextButton(onClick = onOpenCalendar, contentPadding = PaddingValues(0.dp)) { Text("Весь календарь списаний") } }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = onPlanPayment) { Text("Запланировать платёж") }
+                    TextButton(onClick = onOpenCalendar) { Text("Весь календарь") }
+                }
+            }
         }
         if (state.transactions.isNotEmpty()) {
             item { Text("Последние операции", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }

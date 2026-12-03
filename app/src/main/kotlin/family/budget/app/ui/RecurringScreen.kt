@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
 import family.budget.core.Category
 import family.budget.core.DayShift
+import family.budget.core.ForecastEngine
+import family.budget.core.Ledger
 import family.budget.core.Money
 import family.budget.core.Period
 import family.budget.core.Planned
@@ -48,12 +51,24 @@ import family.budget.core.Schedule
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
 /** Месячный эквивалент платежа — чтобы квартальная страховка честно входила в «в месяц». */
-private fun Planned.perMonthCents(): Long = with(schedule.period) { if (days > 0) amountCents * 365 / (days * 12) else amountCents / months }
+private fun Planned.perMonthCents(): Long = with(schedule.period) {
+    when {
+        days > 0 -> amountCents * 365 / (days * 12)
+        months > 0 -> amountCents / months
+        else -> 0 // разовый платёж в «в месяц» не входит
+    }
+}
+
+private fun newOneTime(today: LocalDate) = Planned(UUID.randomUUID().toString(), "", 0, Schedule(Period.ONCE, today.plusDays(7)), Category.OTHER)
+
+/** Сколько дней разовый платёж ещё виден в списке после своей даты. */
+private const val KEEP_ONE_TIME_DAYS = 60L
 
 @Composable
 fun RecurringScreen(
@@ -64,10 +79,24 @@ fun RecurringScreen(
     onDelete: (String) -> Unit,
     onAccept: (Planned) -> Unit,
     onDismiss: (String) -> Unit,
+    /** Открыть сразу форму нового разового платежа (переход с главной или из календаря). */
+    createOneTime: Boolean = false,
+    onCreateHandled: () -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<Planned?>(null) }
-    val incomes = state.planned.filter { it.isIncome }.sortedByDescending { it.amountCents }
-    val expenses = state.planned.filter { !it.isIncome }.sortedBy { runCatching { it.schedule.next(today) }.getOrDefault(LocalDate.MAX) }
+    LaunchedEffect(createOneTime) {
+        if (createOneTime) {
+            editing = newOneTime(today)
+            onCreateHandled()
+        }
+    }
+    val regular = state.planned.filter { !it.isOneTime }
+    val incomes = regular.filter { it.isIncome }.sortedByDescending { it.amountCents }
+    val expenses = regular.filter { !it.isIncome }.sortedBy { runCatching { it.schedule.next(today) }.getOrDefault(LocalDate.MAX) }
+    val settled = remember(state.transactions, state.manualSettled) { Ledger.settledKeys(state.transactions) + state.manualSettled }
+    // Разовые: сначала предстоящие по дате, затем недавно прошедшие.
+    val oneTime = state.planned.filter { it.isOneTime && it.schedule.anchor >= today.minusDays(KEEP_ONE_TIME_DAYS) }
+        .sortedWith(compareBy<Planned> { it.schedule.anchor < today }.thenBy { it.schedule.anchor })
     // В итог «в месяц» входят только платежи, которые действуют сейчас: без завершённых рассрочек и будущих пособий.
     val active = state.planned.filter { p -> p.active && p.endDate.let { it == null || it >= today } && p.startDate.let { it == null || it <= today.plusMonths(1) } }
 
@@ -97,7 +126,20 @@ fun RecurringScreen(
             }
         }
         item {
-            Button(onClick = { editing = Planned(UUID.randomUUID().toString(), "", 0, Schedule(Period.MONTHLY, today), Category.OTHER) }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Добавить платёж или доход") }
+            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { editing = newOneTime(today) }) { Text("Разовый платёж") }
+                OutlinedButton(onClick = { editing = Planned(UUID.randomUUID().toString(), "", 0, Schedule(Period.MONTHLY, today), Category.OTHER) }) { Text("Регулярный") }
+            }
+        }
+        if (oneTime.isNotEmpty()) {
+            item { SectionTitle("Разовые платежи") }
+            items(oneTime, key = { it.id }) { p ->
+                val done = ForecastEngine.key(p.id, p.schedule.anchor) in settled
+                Row(Modifier.fillMaxWidth().clickable { editing = p }.padding(vertical = 6.dp)) {
+                    PlannedSummary(p, today, Modifier.weight(1f), done = done)
+                }
+                HorizontalDivider()
+            }
         }
         if (state.suggestions.isNotEmpty()) {
             item { SectionTitle("Найдено в выписке — подтвердите") }
@@ -131,13 +173,22 @@ private fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typogr
 private fun EmptyHint(text: String) = Text(text, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
 
 @Composable
-private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier) {
+private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier, done: Boolean = false) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         CategoryBadge(p.category)
         Column(Modifier.weight(1f)) {
             Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             val next = p.copy(active = true).occurrences(today, today.plusMonths(13)).firstOrNull()
-            val parts = listOfNotNull(
+            val date = p.schedule.anchor
+            val parts = if (p.isOneTime) listOf(
+                "один раз · ${date.format(fullDate)}",
+                when {
+                    done -> if (p.isIncome) "получено" else "оплачено"
+                    date < today -> "дата прошла — в банке не найден"
+                    date == today -> "сегодня"
+                    else -> "через ${ChronoUnit.DAYS.between(today, date)} дн. — деньги отложены в прогнозе"
+                },
+            ) else listOfNotNull(
                 p.schedule.period.title,
                 next?.let { "ближайший ${it.format(dayMonth)}" } ?: "завершён",
                 p.remaining(today)?.takeIf { it > 0 }?.let { "осталось платежей: $it" },
@@ -172,13 +223,17 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
     var category by remember { mutableStateOf(item.category) }
     var variable by remember { mutableStateOf(item.variableAmount) }
     // Ближайшая дата платежа — понятнее пользователю, чем «опорная дата» расписания.
-    val initialNext = remember { item.copy(active = true, schedule = item.schedule.copy(shift = DayShift.NONE)).occurrences(today, today.plusMonths(13)).firstOrNull() ?: today }
+    val initialNext = remember {
+        if (item.isOneTime) item.schedule.anchor
+        else item.copy(active = true, schedule = item.schedule.copy(shift = DayShift.NONE)).occurrences(today, today.plusMonths(13)).firstOrNull() ?: today
+    }
     var nextDate by remember { mutableStateOf(initialNext) }
     var remaining by remember { mutableStateOf(item.remaining(today)?.toString() ?: "") }
     var pickDate by remember { mutableStateOf(false) }
     val cents = Money.parseInput(amount)?.let { abs(it) }?.takeIf { it > 0 }
     val count = remaining.trim().toIntOrNull()
-    val valid = name.isNotBlank() && cents != null && (remaining.isBlank() || (count != null && count > 0))
+    val once = period == Period.ONCE
+    val valid = name.isNotBlank() && cents != null && (once || remaining.isBlank() || (count != null && count > 0))
 
     if (pickDate) {
         val picker = rememberDatePickerState(initialSelectedDateMillis = nextDate.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
@@ -200,12 +255,12 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
             schedule = Schedule(period, nextDate, if (income) DayShift.NEXT_BUSINESS_DAY else DayShift.NONE),
             category = if (income) Category.INCOME else category.takeIf { it.isSpending } ?: Category.OTHER,
             matchPayee = item.matchPayee.ifBlank { name.trim() },
-            variableAmount = variable,
+            variableAmount = variable && !once,
             // Новая или перенесённая дата — это первая выплата: раньше неё платёж в прогноз не попадает.
-            startDate = if (isNew || nextDate != initialNext) nextDate else item.startDate,
+            startDate = if (once) null else if (isNew || nextDate != initialNext) nextDate else item.startDate,
             endDate = null,
         )
-        return if (count != null) base.endingAfter(count, nextDate) else base
+        return if (count != null && !once) base.endingAfter(count, nextDate) else base
     }
 
     BackHandler(onBack = onDismiss)
@@ -213,7 +268,20 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
         Modifier.padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(if (isNew) "Новый платёж" else "Изменить платёж", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            when {
+                once -> if (isNew) "Разовый платёж" else "Изменить разовый платёж"
+                else -> if (isNew) "Новый платёж" else "Изменить платёж"
+            },
+            style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp),
+        )
+        if (once) {
+            Text(
+                "Платёж попадёт в календарь и прогноз: деньги на него откладываются заранее, дневной лимит и лимиты категорий подстраиваются. " +
+                    "Когда банк проведёт операцию на эту сумму, платёж отметится сам.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !income, onClick = { income = false }, label = { Text("Списание") })
             FilterChip(selected = income, onClick = { income = true; category = Category.INCOME }, label = { Text("Поступление") })
@@ -224,14 +292,14 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
         )
         Picker("Как часто", period, Period.entries, { it.title }) { period = it }
-        OutlinedButton(onClick = { pickDate = true }, modifier = Modifier.fillMaxWidth()) { Text("Ближайшая дата: ${nextDate.format(fullDate)}") }
+        OutlinedButton(onClick = { pickDate = true }, modifier = Modifier.fillMaxWidth()) { Text((if (once) "Дата: " else "Ближайшая дата: ") + nextDate.format(fullDate)) }
         if (!income) Picker("Категория", category, Category.entries.filter { it.isSpending }, { it.title }) { category = it }
-        OutlinedTextField(
+        if (!once) OutlinedTextField(
             remaining, { remaining = it.filter(Char::isDigit) }, label = { Text("Осталось платежей") },
             supportingText = { Text("Пусто — платёж бессрочный. Для рассрочки укажите число.") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { variable = !variable }) {
+        if (!once) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { variable = !variable }) {
             Checkbox(variable, { variable = it })
             Text("Сумма каждый раз разная")
         }

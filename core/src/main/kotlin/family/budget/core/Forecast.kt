@@ -87,6 +87,11 @@ object ForecastEngine {
             }
         }
 
+        // Разовый платёж за горизонтом обычного окна тоже должен влиять на дневной лимит уже сегодня:
+        // на отпуск через два месяца деньги откладываются постепенно, а не в последний день.
+        val lastOneTime = byDate.entries.filter { (_, events) -> events.any { it.planned.isOneTime && !it.planned.isIncome } }.maxOfOrNull { it.key }
+        val window = maxOf(ALLOWANCE_WINDOW_DAYS, lastOneTime?.let { ChronoUnit.DAYS.between(today, it) + 1 } ?: 0)
+
         val days = ArrayList<DayPoint>()
         var fixedOnly = balanceCents
         var worstRatePerDay = Long.MAX_VALUE
@@ -97,7 +102,7 @@ object ForecastEngine {
             val events = byDate[d].orEmpty().sortedBy { it.planned.amountCents }
             fixedOnly += events.sumOf { it.planned.amountCents }
             index++
-            if (index <= ALLOWANCE_WINDOW_DAYS) {
+            if (index <= window) {
                 val room = fixedOnly - bufferCents
                 worstGap = minOf(worstGap, room)
                 worstRatePerDay = minOf(worstRatePerDay, Math.floorDiv(room, index))
@@ -106,7 +111,7 @@ object ForecastEngine {
             d = d.plusDays(1)
         }
 
-        val mainIncome = planned.filter { it.active && it.isIncome }.maxByOrNull { it.amountCents }
+        val mainIncome = Budget.mainIncome(planned)
         val nextMain = days.firstOrNull { day -> day.date > today && day.events.any { it.planned.id == mainIncome?.id } }?.date
 
         val untilIncome = days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())

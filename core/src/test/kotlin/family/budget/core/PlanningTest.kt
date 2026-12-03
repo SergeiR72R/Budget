@@ -303,3 +303,68 @@ class FitLimitsTest {
         assertEquals(LimitStatus.WARNING, half.status)
     }
 }
+
+class OneTimePaymentTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val today = d("2026-12-03")
+    private val salary = Planned("salary", "Зарплата", 300_000, Schedule(Period.MONTHLY, d("2026-11-25")), Category.INCOME, matchPayee = "Muster GmbH")
+    private val rent = Planned("rent", "Аренда", -100_000, Schedule(Period.MONTHLY, d("2026-11-28")), Category.HOUSING, matchPayee = "Max Vermieter")
+    private fun once(id: String, cents: Long, date: String, category: Category = Category.TRAVEL) =
+        Planned(id, "Жильё в отпуске", cents, Schedule(Period.ONCE, d(date)), category)
+
+    @Test fun happensExactlyOnce() {
+        val trip = once("trip", -60_000, "2026-12-20")
+        assertEquals(listOf(d("2026-12-20")), trip.occurrences(d("2026-01-01"), d("2028-01-01")))
+        assertEquals(emptyList(), trip.occurrences(d("2026-12-21"), d("2028-01-01")))
+        assertTrue(trip.isOneTime)
+        // Поступление сдвигается на банковский день, как и регулярные.
+        val refund = Planned("refund", "Возврат налога", 50_000, Schedule(Period.ONCE, d("2026-12-26"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME)
+        assertEquals(listOf(d("2026-12-28")), refund.occurrences(today, d("2027-03-01")))
+    }
+
+    @Test fun moneyForItIsReservedBeforePayday() {
+        val base = ForecastEngine.run(today, 200_000, listOf(salary, rent))
+        val trip = ForecastEngine.run(today, 200_000, listOf(salary, rent, once("trip", -60_000, "2026-12-20")))
+        assertEquals(base.reservedUntilIncomeCents + 60_000, trip.reservedUntilIncomeCents)
+        assertEquals(base.freeNowCents - 60_000, trip.freeNowCents)
+        assertTrue(trip.dailyAllowanceCents < base.dailyAllowanceCents)
+        assertTrue(trip.days.first { it.date == d("2026-12-20") }.events.any { it.planned.id == "trip" })
+    }
+
+    @Test fun farAwayPaymentLowersTheDailyAllowanceAlready() {
+        // Дорогой отпуск через два месяца: без него дневной лимит считался бы только по ближайшим пяти неделям.
+        val base = ForecastEngine.run(today, 200_000, listOf(salary, rent))
+        val trip = ForecastEngine.run(today, 200_000, listOf(salary, rent, once("trip", -450_000, "2027-02-10")))
+        assertTrue(trip.dailyAllowanceCents < base.dailyAllowanceCents)
+        // Если копить не с чего, приложение говорит об этом сразу, а не в феврале.
+        val impossible = ForecastEngine.run(today, 200_000, listOf(salary, rent, once("trip", -900_000, "2027-02-10")))
+        assertEquals(0, impossible.dailyAllowanceCents)
+        assertTrue(impossible.shortfallCents > 0)
+    }
+
+    @Test fun bigOneTimeIncomeDoesNotBecomeThePayday() {
+        val bonus = Planned("bonus", "Премия", 900_000, Schedule(Period.ONCE, d("2026-12-15")), Category.INCOME)
+        assertEquals("salary", Budget.mainIncome(listOf(salary, bonus))?.id)
+        assertEquals(BudgetPeriod(d("2026-11-25"), d("2026-12-25")), Budget.period(listOf(salary, bonus), today))
+        assertEquals(d("2026-12-28"), ForecastEngine.run(today, 200_000, listOf(salary, bonus, rent)).nextMainIncome)
+    }
+
+    @Test fun bankOperationWithTheSameAmountSettlesIt() {
+        val trip = once("trip", -60_000, "2026-12-20")
+        val paid = Transaction("t1", d("2026-12-19"), -60_000, "FEWO VERMIETUNG NORDSEE", source = TxSource.SMS)
+        val match = Matcher.matchPlanned(paid, listOf(rent, trip))
+        assertEquals("trip", match?.planned?.id)
+        // Другая сумма или далёкая дата — не он.
+        assertEquals(null, Matcher.matchPlanned(paid.copy(amountCents = -45_000), listOf(rent, trip)))
+        assertEquals(null, Matcher.matchPlanned(paid.copy(date = d("2026-12-05")), listOf(rent, trip)))
+        // Регулярный платёж с тем же получателем важнее совпадения по сумме.
+        val sameAmount = once("gift", -100_000, "2026-11-28", Category.OTHER)
+        val rentPaid = Transaction("t2", d("2026-11-28"), -100_000, "Max Vermieter", source = TxSource.CSV)
+        assertEquals("rent", Matcher.matchPlanned(rentPaid, listOf(sameAmount, rent))?.planned?.id)
+        // После оплаты платёж исчезает из прогноза и больше не резервируется.
+        val linked = Ledger.add(emptyList(), listOf(paid), listOf(salary, rent, trip)).transactions
+        assertEquals("trip@2026-12-20", linked.single().settledKey)
+        val after = ForecastEngine.run(d("2026-12-19"), 140_000, listOf(salary, rent, trip), settled = Ledger.settledKeys(linked))
+        assertTrue(after.days.none { day -> day.events.any { it.planned.id == "trip" } })
+    }
+}

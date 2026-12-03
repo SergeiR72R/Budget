@@ -11,6 +11,8 @@ enum class Period(val title: String, val months: Long = 0, val days: Long = 0) {
     QUARTERLY("раз в квартал", months = 3),
     HALF_YEARLY("раз в полгода", months = 6),
     YEARLY("раз в год", months = 12),
+    /** Разовый платёж: одна дата, без повторений. */
+    ONCE("один раз"),
 }
 
 enum class DayShift { NONE, NEXT_BUSINESS_DAY, PREVIOUS_BUSINESS_DAY }
@@ -71,6 +73,7 @@ data class Schedule(
     /** Все даты в [from, to] включительно, по возрастанию, уже со сдвигом на банковский день. */
     fun occurrences(from: LocalDate, to: LocalDate): List<LocalDate> {
         if (to < from) return emptyList()
+        if (period == Period.ONCE) return listOfNotNull(BankDays.shift(anchor, shift).takeIf { it in from..to })
         // Грубая оценка стартового индекса с запасом в обе стороны: сдвиг на банковский день двигает дату.
         // Оценка снизу: вперёд делим на самый длинный шаг, назад — на самый короткий.
         val daysFromAnchor = ChronoUnit.DAYS.between(anchor, from)
@@ -116,6 +119,9 @@ data class Planned(
     val owner: String = "",
 ) {
     val isIncome: Boolean get() = amountCents > 0
+
+    /** Разовый платёж или поступление (отпуск, ремонт, возврат налога), а не регулярный. */
+    val isOneTime: Boolean get() = schedule.period == Period.ONCE
 
     /** Сколько платежей осталось, начиная с [from]; null — платёж бессрочный. */
     fun remaining(from: LocalDate): Int? = endDate?.let { occurrences(from, it).size }

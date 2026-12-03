@@ -31,7 +31,8 @@ object Matcher {
     fun matchPlanned(tx: Transaction, planned: List<Planned>, settled: Set<String> = emptySet()): PlannedMatch? {
         val date = tx.purchaseDate ?: tx.date
         return planned.asSequence()
-            .filter { it.active && (it.amountCents > 0) == (tx.amountCents > 0) && samePayee(tx.payee, it.matchPayee) }
+            // У разового платежа название в банке заранее неизвестно — его узнаём по точной сумме и дате.
+            .filter { it.active && (it.amountCents > 0) == (tx.amountCents > 0) && (samePayee(tx.payee, it.matchPayee) || (it.isOneTime && !it.variableAmount)) }
             .filter { p ->
                 val expected = abs(p.amountCents)
                 val actual = abs(tx.amountCents)
@@ -45,7 +46,8 @@ object Matcher {
                     .map { PlannedMatch(p, it) }
             }
             .filter { it.key !in settled }
-            .minByOrNull { abs(ChronoUnit.DAYS.between(it.nominalDate, date)) }
+            // Совпадение по названию надёжнее совпадения только по сумме.
+            .minWithOrNull(compareBy<PlannedMatch> { !samePayee(tx.payee, it.planned.matchPayee) }.thenBy { abs(ChronoUnit.DAYS.between(it.nominalDate, date)) })
     }
 
     /**
