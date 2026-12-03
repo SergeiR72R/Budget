@@ -22,6 +22,13 @@ data class Forecast(
     /** Сколько не хватает до подушки в худший день, если вообще ничего не тратить. 0, если хватает. */
     val shortfallCents: Long,
     val nextMainIncome: LocalDate?,
+    /** Сумма регулярных списаний до главного поступления — эти деньги уже «заняты». */
+    val reservedUntilIncomeCents: Long,
+    /**
+     * Свободные деньги: сколько можно потратить прямо сейчас одной покупкой, чтобы до главного поступления
+     * хватило на все регулярные списания и остаток ни разу не опустился ниже подушки.
+     */
+    val freeNowCents: Long,
 ) {
     val lowest: DayPoint get() = days.minBy { it.balanceCents }
     val firstBelowBuffer: DayPoint? get() = days.firstOrNull { it.balanceCents < bufferCents }
@@ -102,6 +109,11 @@ object ForecastEngine {
         val mainIncome = planned.filter { it.active && it.isIncome }.maxByOrNull { it.amountCents }
         val nextMain = days.firstOrNull { day -> day.date > today && day.events.any { it.planned.id == mainIncome?.id } }?.date
 
+        val untilIncome = days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())
+        val reserved = -untilIncome.sumOf { day -> day.events.filter { !it.planned.isIncome }.sumOf { it.planned.amountCents } }
+        // Худшая точка до зарплаты без учёта повседневных трат: всё, что выше подушки в этот день, свободно уже сегодня.
+        val free = untilIncome.minOfOrNull { it.balanceCents + dailyVariableCents * (ChronoUnit.DAYS.between(today, it.date) + 1) - bufferCents } ?: 0
+
         return Forecast(
             today = today,
             startBalanceCents = balanceCents,
@@ -110,6 +122,8 @@ object ForecastEngine {
             dailyAllowanceCents = worstRatePerDay.coerceAtLeast(0),
             shortfallCents = (-worstGap).coerceAtLeast(0),
             nextMainIncome = nextMain,
+            reservedUntilIncomeCents = reserved,
+            freeNowCents = free.coerceAtLeast(0),
         )
     }
 

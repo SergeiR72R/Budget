@@ -117,6 +117,17 @@ data class Planned(
 ) {
     val isIncome: Boolean get() = amountCents > 0
 
+    /** Сколько платежей осталось, начиная с [from]; null — платёж бессрочный. */
+    fun remaining(from: LocalDate): Int? = endDate?.let { occurrences(from, it).size }
+
+    /** Рассрочка: оставить ровно [count] платежей, начиная с [from], после чего платёж сам исчезает из календаря. */
+    fun endingAfter(count: Int, from: LocalDate): Planned {
+        require(count > 0) { "Нужен хотя бы один платёж" }
+        val open = copy(endDate = null)
+        val dates = open.occurrences(from, from.plusYears(count.toLong() + 1))
+        return open.copy(endDate = dates[count - 1])
+    }
+
     fun occurrences(from: LocalDate, to: LocalDate): List<LocalDate> {
         if (!active) return emptyList()
         val lo = if (startDate != null && startDate > from) startDate else from

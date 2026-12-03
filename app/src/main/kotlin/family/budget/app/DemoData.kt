@@ -26,6 +26,9 @@ object DemoData {
             monthly("net", "Интернет и связь", -85, 4, Category.TELECOM),
             monthly("kids", "Кружки и школа", -260, 18, Category.CHILD),
             monthly("subs", "Подписки", -250, 19, Category.SUBSCRIPTIONS),
+            monthly("benefit", "Пособие", 500, 28, Category.INCOME),
+            // Рассрочка: три платежа и конец.
+            monthly("card", "Кредитная карта", -275, 28, Category.LOANS).endingAfter(3, today),
             Planned("car", "Автостраховка", -28_000, Schedule(Period.QUARTERLY, LocalDate.of(2026, 11, 13)), Category.INSURANCE),
         )
     }

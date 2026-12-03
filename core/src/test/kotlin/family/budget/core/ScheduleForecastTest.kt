@@ -95,6 +95,39 @@ class ScheduleForecastTest {
         assertEquals(10_000, ForecastEngine.run(d("2026-12-03"), 10_000, listOf(salary)).days[0].balanceCents)
     }
 
+    @Test fun moneyForRegularChargesIsReserved() {
+        // 10 декабря, на счёте 2 000 €. До зарплаты 28.12: аренда 28-го уходит уже после поступления, кредит — 1 января.
+        val power = Planned("power", "Электричество", -7_000, Schedule(Period.MONTHLY, d("2026-12-15")), Category.HOUSING)
+        val school = Planned("school", "Кружки", -22_000, Schedule(Period.MONTHLY, d("2026-12-18")), Category.CHILD)
+        val f = ForecastEngine.run(d("2026-12-10"), 200_000, plan + power + school, paid, bufferCents = 15_000)
+        assertEquals(29_000, f.reservedUntilIncomeCents)
+        // Kindergeld приходит 21-го, после обоих списаний, поэтому в свободные деньги не засчитывается.
+        assertEquals(200_000 - 29_000 - 15_000, f.freeNowCents)
+        // Потратив всё свободное сегодня, семья всё равно оплатит оба списания и сохранит подушку.
+        val after = ForecastEngine.run(d("2026-12-10"), 200_000 - f.freeNowCents, plan + power + school, paid, bufferCents = 15_000)
+        assertEquals(15_000, after.days.takeWhile { it.date < d("2026-12-21") }.minOf { it.balanceCents })
+        assertEquals(0, after.freeNowCents)
+        // Денег меньше, чем нужно на списания: свободных нет, прогноз показывает нехватку.
+        val tight = ForecastEngine.run(d("2026-12-10"), 30_000, plan + power + school, paid, bufferCents = 15_000)
+        assertEquals(0, tight.freeNowCents)
+        assertEquals(14_000, tight.shortfallCents)
+    }
+
+    @Test fun installmentsEndByThemselves() {
+        // Долг по кредитной карте: ещё три платежа по 275 € в конце месяца, начиная с декабря.
+        val card = Planned("card", "Кредитная карта", -27_500, Schedule(Period.MONTHLY, d("2026-11-30")), Category.LOANS)
+            .endingAfter(3, from = d("2026-12-02"))
+        assertEquals(d("2027-02-28"), card.endDate)
+        assertEquals(listOf(d("2026-12-30"), d("2027-01-30"), d("2027-02-28")), card.occurrences(d("2026-12-02"), d("2027-12-31")))
+        assertEquals(3, card.remaining(d("2026-12-02")))
+        assertEquals(1, card.remaining(d("2027-02-01")))
+        assertEquals(0, card.remaining(d("2027-03-01")))
+        assertNull(rent.remaining(d("2026-12-02")))
+        // В прогнозе платёж пропадает после третьего списания.
+        val f = ForecastEngine.run(d("2026-12-02"), 500_000, listOf(card), setOf(ForecastEngine.key("card", d("2026-11-30"))), horizonDays = 150)
+        assertEquals(500_000 - 3 * 27_500, f.days.last().balanceCents)
+    }
+
     @Test fun startDateDelaysBenefit() {
         val benefit = Planned("alg", "Пособие", 48_000, Schedule(Period.MONTHLY, d("2026-12-30")), Category.INCOME, startDate = d("2027-03-01"))
         assertEquals(listOf(d("2027-03-30"), d("2027-04-30")), benefit.occurrences(d("2026-12-01"), d("2027-05-01")))

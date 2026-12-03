@@ -66,6 +66,16 @@ fun HomeScreen(forecast: Forecast, demo: Boolean) {
                 }
             }
             item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AmountRow("Отложено на регулярные списания", forecast.reservedUntilIncomeCents)
+                        AmountRow("Подушка", forecast.bufferCents)
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        AmountRow("Свободно сейчас", forecast.freeNowCents, bold = true)
+                    }
+                }
+            }
+            item {
                 Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
                 BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(140.dp).padding(top = 8.dp))
                 val low = forecast.days.take(45).minBy { it.balanceCents }
@@ -76,7 +86,8 @@ fun HomeScreen(forecast: Forecast, demo: Boolean) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text(event.planned.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(date.format(shortDay) + if (event.overdue) " · ожидается" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        val left = event.planned.remaining(date)?.let { " · осталось платежей: $it" }.orEmpty()
+                        Text(date.format(shortDay) + (if (event.overdue) " · ожидается" else "") + left, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     }
                     Text(
                         Money.format(event.planned.amountCents, withSign = true),
@@ -88,6 +99,14 @@ fun HomeScreen(forecast: Forecast, demo: Boolean) {
                 HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun AmountRow(label: String, cents: Long, bold: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(Money.format(cents), style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 
