@@ -1,0 +1,25 @@
+package family.budget.app.data
+
+import family.budget.core.Category
+import family.budget.core.Planned
+import family.budget.core.Transaction
+import java.time.LocalDate
+
+/** Всё, что приложение помнит. Хранится одним файлом на устройстве; на этапе синхронизации переедет в облако. */
+data class AppState(
+    val planned: List<Planned> = emptyList(),
+    val transactions: List<Transaction> = emptyList(),
+    /** Плановые платежи, которые пользователь сам отметил как уже прошедшие (ключи ForecastEngine.key). */
+    val manualSettled: Set<String> = emptySet(),
+    val limits: Map<Category, Long> = emptyMap(),
+    /** Выученные получатели: ключ Categorizer.payeeKey -> категория. */
+    val learned: Map<String, Category> = emptyMap(),
+    val bufferCents: Long = 15_000,
+    val balanceCents: Long = 0,
+    val balanceDate: LocalDate? = null,
+    /** Регулярные платежи, найденные в выписке и ждущие подтверждения. */
+    val suggestions: List<Planned> = emptyList(),
+    val dismissedSuggestions: Set<String> = emptySet(),
+) {
+    val isEmpty: Boolean get() = planned.none { it.id != Repository.BENEFIT_ID } && transactions.isEmpty() && balanceDate == null
+}

@@ -63,7 +63,14 @@ data class Transaction(
     val purchaseDate: LocalDate? = null,
     val pending: Boolean = false,
     val plannedId: String? = null,
+    /** Идентификатор этой же операции в другом источнике (после склейки SMS со строкой выписки). */
+    val altId: String? = null,
+    /** Номинальная дата планового платежа, который закрыла эта операция. */
+    val plannedDate: LocalDate? = null,
 ) {
+    /** Ключ состоявшегося планового платежа для прогноза, см. [ForecastEngine.key]. */
+    val settledKey: String? get() = if (plannedId != null && plannedDate != null) ForecastEngine.key(plannedId, plannedDate) else null
+
     val isExpense: Boolean get() = amountCents < 0
     val needsReview: Boolean get() = category == null || confidence < Categorizer.REVIEW_THRESHOLD
 }

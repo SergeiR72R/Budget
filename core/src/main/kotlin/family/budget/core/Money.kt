@@ -14,6 +14,13 @@ object Money {
         return if (m.groupValues[1] == "-") -value else value
     }
 
+    /** Ввод с клавиатуры: «275», «275,5», «275.50», «1 250» — всё понимаем как евро. */
+    fun parseInput(text: String): Long? {
+        val s = text.trim().replace(" ", "").replace("\u00a0", "")
+        val normalized = if (Regex("""^[+-]?\d+\.\d{1,2}$""").matches(s)) s.replace('.', ',') else s
+        return parseGerman(normalized)
+    }
+
     /** 190317 -> "1 903,17 €" */
     fun format(cents: Long, withSign: Boolean = false): String {
         val a = abs(cents)

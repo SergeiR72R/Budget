@@ -1,0 +1,98 @@
+package family.budget.app.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import family.budget.app.data.Repository
+import java.time.LocalDate
+
+enum class Tab(val title: String, val icon: ImageVector) {
+    HOME("Главная", Icons.Filled.Home),
+    CALENDAR("Календарь", Icons.Filled.DateRange),
+    RECURRING("Регулярные", Icons.AutoMirrored.Filled.List),
+    SETTINGS("Настройки", Icons.Filled.Settings),
+}
+
+@Composable
+fun BudgetTheme(content: @Composable () -> Unit) {
+    val scheme = lightColorScheme(
+        primary = Color(0xFF1B6B4A),
+        primaryContainer = Color(0xFFD5EFE0),
+        onPrimaryContainer = Color(0xFF0B3D29),
+        secondaryContainer = Color(0xFFD5EFE0),
+        onSecondaryContainer = Color(0xFF0B3D29),
+        background = Color(0xFFFBFDF9),
+        surface = Color(0xFFFBFDF9),
+        surfaceVariant = Color(0xFFE8EEE9),
+        surfaceContainer = Color(0xFFEFF3EE),
+        surfaceContainerHigh = Color(0xFFE9EEE9),
+        surfaceContainerHighest = Color(0xFFE3E9E3),
+        error = Color(0xFFB3261E),
+    )
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@Composable
+fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME) {
+    val state by repository.state.collectAsState()
+    var tab by rememberSaveable { mutableStateOf(startTab) }
+    val forecast = remember(state, today) { repository.forecast(state, today) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEach { t ->
+                    val badge = if (t == Tab.RECURRING && state.suggestions.isNotEmpty()) " (${state.suggestions.size})" else ""
+                    NavigationBarItem(
+                        selected = tab == t,
+                        onClick = { tab = t },
+                        icon = { Icon(t.icon, contentDescription = null) },
+                        label = { Text(t.title + badge) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        when (tab) {
+            Tab.HOME -> HomeScreen(
+                state, forecast, padding,
+                onSetBalance = { repository.setBalance(it, today) },
+                onMarkSettled = repository::markSettled,
+                onOpenImport = { tab = Tab.SETTINGS },
+            )
+            Tab.CALENDAR -> CalendarScreen(forecast, padding)
+            Tab.RECURRING -> RecurringScreen(
+                state, today, padding,
+                onSave = repository::savePlanned,
+                onDelete = repository::deletePlanned,
+                onAccept = repository::acceptSuggestion,
+                onDismiss = repository::dismissSuggestion,
+            )
+            Tab.SETTINGS -> SettingsScreen(
+                state, padding,
+                onSetBalance = { repository.setBalance(it, today) },
+                onSetBuffer = repository::setBuffer,
+                importCsv = repository::importCsv,
+                onImported = { tab = Tab.RECURRING },
+            )
+        }
+    }
+}

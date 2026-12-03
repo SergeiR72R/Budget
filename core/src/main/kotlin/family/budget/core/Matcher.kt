@@ -68,11 +68,13 @@ object Matcher {
         val userEdited = listOf(a, b).firstOrNull { it.categorySource == CategorySource.USER }
         return csv.copy(
             id = other.id,
+            altId = csv.id,
             balanceAfterCents = other.balanceAfterCents ?: csv.balanceAfterCents,
             category = userEdited?.category ?: csv.category ?: other.category,
             categorySource = userEdited?.categorySource ?: if (csv.category != null) csv.categorySource else other.categorySource,
             confidence = userEdited?.confidence ?: if (csv.category != null) csv.confidence else other.confidence,
             plannedId = csv.plannedId ?: other.plannedId,
+            plannedDate = if (csv.plannedId != null) csv.plannedDate else other.plannedDate,
         )
     }
 }

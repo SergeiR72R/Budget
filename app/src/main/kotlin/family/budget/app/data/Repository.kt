@@ -1,0 +1,120 @@
+package family.budget.app.data
+
+import family.budget.core.Categorizer
+import family.budget.core.Category
+import family.budget.core.CsvParser
+import family.budget.core.DayShift
+import family.budget.core.Forecast
+import family.budget.core.ForecastEngine
+import family.budget.core.Ledger
+import family.budget.core.Matcher
+import family.budget.core.Period
+import family.budget.core.Planned
+import family.budget.core.RecurringDetector
+import family.budget.core.Schedule
+import family.budget.core.TxSource
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+import kotlin.math.abs
+
+data class ImportSummary(val added: Int, val merged: Int, val skipped: Int, val suggestions: Int)
+
+/** Единственный владелец состояния: все изменения идут через него и сразу сохраняются на диск. */
+class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
+    private val _state = MutableStateFlow(load(today))
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private fun load(today: LocalDate): AppState {
+        if (file.exists()) {
+            runCatching { return Json.state(JSONObject(file.readText())) }
+            // Повреждённый файл не удаляем молча: оставляем копию рядом, чтобы данные можно было спасти.
+            runCatching { file.copyTo(File(file.parentFile, file.name + ".broken"), overwrite = true) }
+        }
+        return AppState(planned = listOf(defaultBenefit(today)))
+    }
+
+    @Synchronized
+    fun update(transform: (AppState) -> AppState) {
+        val next = transform(_state.value)
+        if (next == _state.value) return
+        _state.value = next
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(Json.state(next).toString())
+        if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+    }
+
+    fun forecast(state: AppState, today: LocalDate): Forecast = ForecastEngine.run(
+        today = today,
+        balanceCents = state.balanceCents,
+        planned = state.planned,
+        settled = Ledger.settledKeys(state.transactions) + state.manualSettled,
+        bufferCents = state.bufferCents,
+    )
+
+    fun setBalance(cents: Long, today: LocalDate) = update { it.copy(balanceCents = cents, balanceDate = today) }
+    fun setBuffer(cents: Long) = update { it.copy(bufferCents = cents.coerceAtLeast(0)) }
+    fun markSettled(key: String) = update { it.copy(manualSettled = it.manualSettled + key) }
+
+    fun savePlanned(p: Planned) = update { s ->
+        val planned = if (s.planned.any { it.id == p.id }) s.planned.map { if (it.id == p.id) p else it } else s.planned + p
+        s.copy(planned = planned, transactions = Ledger.relink(s.transactions, planned, Categorizer(s.learned)))
+    }
+
+    fun deletePlanned(id: String) = update { s ->
+        val planned = s.planned.filterNot { it.id == id }
+        s.copy(planned = planned, transactions = Ledger.relink(s.transactions, planned, Categorizer(s.learned)))
+    }
+
+    fun acceptSuggestion(p: Planned) {
+        update { it.copy(suggestions = it.suggestions.filterNot { s -> s.id == p.id }) }
+        savePlanned(p)
+    }
+
+    fun dismissSuggestion(id: String) = update {
+        it.copy(suggestions = it.suggestions.filterNot { s -> s.id == id }, dismissedSuggestions = it.dismissedSuggestions + id)
+    }
+
+    /** Импорт выписки Sparkasse (текст уже прочитан в ISO-8859-1). Бросает исключение, если файл не похож на выписку. */
+    fun importCsv(text: String): ImportSummary {
+        val incoming = CsvParser.parse(text)
+        require(incoming.isNotEmpty()) { "В файле не найдено ни одной операции" }
+        var summary = ImportSummary(0, 0, 0, 0)
+        update { s ->
+            val result = Ledger.add(s.transactions, incoming, s.planned, Categorizer(s.learned))
+            val history = result.transactions.filter { it.source == TxSource.CSV }
+            val found = RecurringDetector.detect(history)
+                .filter { !it.ended }
+                .map { it.planned }
+                .filter { p -> p.id !in s.dismissedSuggestions && s.planned.none { known -> sameItem(known, p) } }
+            summary = ImportSummary(result.added, result.merged, result.skipped, found.size)
+            s.copy(transactions = result.transactions, suggestions = found)
+        }
+        return summary
+    }
+
+    /** Найденный платёж уже есть в плане: тот же получатель и близкая сумма. */
+    private fun sameItem(known: Planned, found: Planned): Boolean =
+        known.isIncome == found.isIncome && Matcher.samePayee(known.matchPayee, found.matchPayee) &&
+            (known.variableAmount || found.variableAmount || abs(known.amountCents - found.amountCents) <= abs(found.amountCents) / 10)
+
+    companion object {
+        const val BENEFIT_ID = "benefit"
+
+        /** Пособие заведено заранее: сумму, день и дату первой выплаты можно поправить в «Регулярных». */
+        fun defaultBenefit(today: LocalDate) = Planned(
+            id = BENEFIT_ID,
+            name = "Пособие",
+            amountCents = 50_000,
+            schedule = Schedule(Period.MONTHLY, today.withDayOfMonth(1).plusMonths(1).minusDays(1), DayShift.NEXT_BUSINESS_DAY),
+            category = Category.INCOME,
+            // Сумма постоянная: иначе под пособие подошёл бы и Kindergeld от той же Bundesagentur.
+            matchPayee = "Bundesagentur fuer Arbeit",
+            // До первой выплаты прогноз пособие не ждёт.
+            startDate = today,
+        )
+    }
+}
