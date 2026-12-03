@@ -14,13 +14,33 @@ android {
         applicationId = "family.budget.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.7.1"
+    }
+
+    // Постоянный ключ подписи лежит вне репозитория (свойство budgetKeystore в ~/.gradle/gradle.properties):
+    // обновление ставится поверх старой версии, только если подпись та же.
+    val keystore = providers.gradleProperty("budgetKeystore").orNull?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (keystore != null) create("family") {
+            storeFile = keystore
+            storePassword = providers.gradleProperty("budgetKeystorePassword").orNull ?: "android"
+            keyAlias = providers.gradleProperty("budgetKeyAlias").orNull ?: "androiddebugkey"
+            keyPassword = providers.gradleProperty("budgetKeyPassword").orNull ?: "android"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("family")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
+            // Без своего ключа сборка подписывается отладочным, чтобы её всё равно можно было установить.
+            signingConfig = signingConfigs.findByName("family") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
