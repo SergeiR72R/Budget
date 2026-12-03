@@ -64,11 +64,17 @@ class ScheduleForecastTest {
         assertTrue(f.dailyAllowanceCents > 0)
         assertEquals(0, f.shortfallCents)
         // Если тратить ровно дневной лимит, остаток в окне расчёта не опускается ниже подушки.
-        val spending = ForecastEngine.run(d("2026-12-02"), 100_000, plan, paid, bufferCents = 15_000, dailyVariableCents = f.dailyAllowanceCents)
-        assertTrue(spending.days.take(ForecastEngine.ALLOWANCE_WINDOW_DAYS.toInt()).all { it.balanceCents >= 15_000 })
+        val spending = ForecastEngine.run(d("2026-12-02"), 100_000, plan, paid, bufferCents = 15_000, usualDailyCents = f.dailyAllowanceCents)
+        assertTrue(spending.days.take(ForecastEngine.ALLOWANCE_WINDOW_DAYS.toInt()).all { it.usualBalanceCents >= 15_000 })
+        assertNull(spending.days.take(ForecastEngine.ALLOWANCE_WINDOW_DAYS.toInt()).firstOrNull { it.usualBalanceCents < 15_000 })
+        // Линия «только план» от привычных трат не зависит.
+        assertEquals(f.days.map { it.balanceCents }, spending.days.map { it.balanceCents })
+        assertEquals(f.freeNowCents, spending.freeNowCents)
         // Лишний цент в день уже пробивает подушку.
-        val over = ForecastEngine.run(d("2026-12-02"), 100_000, plan, paid, bufferCents = 15_000, dailyVariableCents = f.dailyAllowanceCents + 100)
-        assertTrue(over.days.take(ForecastEngine.ALLOWANCE_WINDOW_DAYS.toInt()).any { it.balanceCents < 15_000 })
+        val over = ForecastEngine.run(d("2026-12-02"), 100_000, plan, paid, bufferCents = 15_000, usualDailyCents = f.dailyAllowanceCents + 100)
+        assertTrue(over.days.take(ForecastEngine.ALLOWANCE_WINDOW_DAYS.toInt()).any { it.usualBalanceCents < 15_000 })
+        assertNotNull(over.firstUsualBelowBuffer)
+        assertNull(f.firstUsualBelowBuffer)
     }
 
     @Test fun shortfallBeforeQuarterlyCharge() {

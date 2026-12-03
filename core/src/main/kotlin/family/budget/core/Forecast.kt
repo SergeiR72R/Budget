@@ -11,9 +11,11 @@ data class ForecastEvent(val planned: Planned, val nominalDate: LocalDate, val o
 
 data class DayPoint(
     val date: LocalDate,
-    /** Остаток на конец дня. */
+    /** Остаток на конец дня, если тратить только на платежи плана. */
     val balanceCents: Long,
     val events: List<ForecastEvent>,
+    /** Остаток на конец дня, если сверх плана тратить как обычно (см. [Forecast.usualDailyCents]). */
+    val usualBalanceCents: Long = balanceCents,
 )
 
 data class Forecast(
@@ -33,9 +35,13 @@ data class Forecast(
      * хватило на все регулярные списания и остаток ни разу не опустился ниже подушки.
      */
     val freeNowCents: Long,
+    /** Привычные траты в день сверх плана, по которым построена линия «как обычно»; 0 — истории пока мало. */
+    val usualDailyCents: Long = 0,
 ) {
     val lowest: DayPoint get() = days.minBy { it.balanceCents }
     val firstBelowBuffer: DayPoint? get() = days.firstOrNull { it.balanceCents < bufferCents }
+    /** День, когда при обычных тратах остаток впервые опустится ниже подушки. */
+    val firstUsualBelowBuffer: DayPoint? get() = if (usualDailyCents > 0) days.firstOrNull { it.usualBalanceCents < bufferCents } else null
     val firstNegative: DayPoint? get() = days.firstOrNull { it.balanceCents < 0 }
 
     /** «Можно тратить до зарплаты» — дневной лимит, умноженный на дни до главного поступления. */
@@ -62,7 +68,7 @@ object ForecastEngine {
 
     /**
      * @param settled идентификаторы уже состоявшихся операций в виде "plannedId@номинальная-дата", см. [key]
-     * @param dailyVariableCents сколько семья тратит в день сверх регулярных списаний (для линии «как сейчас»)
+     * @param usualDailyCents сколько семья обычно тратит в день сверх плана (для линии «как обычно»), см. [Budget.habit]
      * @param partPaid сколько уже внесено частями по платежам, см. [Ledger.partPaid]: в прогнозе остаётся только остаток
      */
     fun run(
@@ -72,7 +78,7 @@ object ForecastEngine {
         settled: Set<String> = emptySet(),
         bufferCents: Long = 15_000,
         horizonDays: Long = DEFAULT_HORIZON_DAYS,
-        dailyVariableCents: Long = 0,
+        usualDailyCents: Long = 0,
         partPaid: Map<String, Long> = emptyMap(),
     ): Forecast {
         val end = today.plusDays(horizonDays)
@@ -123,7 +129,7 @@ object ForecastEngine {
                 worstGap = minOf(worstGap, room)
                 worstRatePerDay = minOf(worstRatePerDay, Math.floorDiv(room, index))
             }
-            days += DayPoint(d, fixedOnly - dailyVariableCents * index, events)
+            days += DayPoint(d, fixedOnly, events, fixedOnly - usualDailyCents * index)
             d = d.plusDays(1)
         }
 
@@ -133,7 +139,7 @@ object ForecastEngine {
         val untilIncome = days.takeWhile { nextMain == null || it.date < nextMain }.take(ALLOWANCE_WINDOW_DAYS.toInt())
         val reserved = -untilIncome.sumOf { day -> day.events.filter { !it.planned.isIncome }.sumOf { it.planned.amountCents } }
         // Худшая точка до зарплаты без учёта повседневных трат: всё, что выше подушки в этот день, свободно уже сегодня.
-        val free = untilIncome.minOfOrNull { it.balanceCents + dailyVariableCents * (ChronoUnit.DAYS.between(today, it.date) + 1) - bufferCents } ?: 0
+        val free = untilIncome.minOfOrNull { it.balanceCents - bufferCents } ?: 0
 
         return Forecast(
             today = today,
@@ -145,6 +151,7 @@ object ForecastEngine {
             nextMainIncome = nextMain,
             reservedUntilIncomeCents = reserved,
             freeNowCents = free.coerceAtLeast(0),
+            usualDailyCents = usualDailyCents,
         )
     }
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
+import family.budget.core.DayPoint
 import family.budget.core.Forecast
 import family.budget.core.ForecastEngine
 import family.budget.core.Money
@@ -179,16 +180,33 @@ fun HomeScreen(
             item {
                 Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
                 BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp))
-                val low = forecast.days.take(45).minBy { it.balanceCents }
-                Text(
-                    "Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when {
-                        low.balanceCents < forecast.bufferCents -> danger
-                        low.balanceCents < warningZoneCents(forecast, 45) -> Amber
-                        else -> MaterialTheme.colorScheme.outline
-                    },
-                )
+                val usual = forecast.usualDailyCents > 0
+                if (usual) {
+                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("━ если тратить как обычно", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text("┄ только платежи плана", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+                val low = forecast.days.take(45).minBy { it.usualBalanceCents }
+                val lowColor = when {
+                    low.usualBalanceCents < forecast.bufferCents -> danger
+                    low.usualBalanceCents < warningZoneCents(forecast, 45) -> Amber
+                    else -> MaterialTheme.colorScheme.outline
+                }
+                if (usual) {
+                    // Что будет, если ничего не менять: привычный темп трат против того, что можно себе позволить.
+                    val hit = forecast.days.take(45).firstOrNull { it.usualBalanceCents < forecast.bufferCents }
+                    Text(
+                        "Обычно сверх платежей плана уходит около ${Money.format(forecast.usualDailyCents)} в день. " + when {
+                            hit == null -> "При таких тратах денег хватает: минимум ${Money.format(low.usualBalanceCents)} — ${low.date.format(dayMonth)}."
+                            hit.date == today -> "При таких тратах остаток уже сегодня окажется ниже подушки."
+                            else -> "При таких тратах остаток опустится ниже подушки ${hit.date.format(dayMonth)} — через ${ChronoUnit.DAYS.between(today, hit.date)} дн."
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = lowColor, modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    Text("Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}", style = MaterialTheme.typography.bodySmall, color = lowColor)
+                }
             }
         }
         item { Text("Ближайшие списания и поступления", style = MaterialTheme.typography.titleMedium) }
@@ -266,7 +284,8 @@ fun warningZoneCents(forecast: Forecast, days: Int): Long =
 
 /**
  * Линия остатка по дням. Пунктир — подушка, ниже которой опускаться нельзя: под ней линия красная,
- * в полосе чуть выше — жёлтая, остальное — зелёное.
+ * в полосе чуть выше — жёлтая, остальное — зелёное. Если известен привычный темп трат, цветная линия —
+ * «если тратить как обычно», а тонкая серая — остаток при одних только платежах плана.
  */
 @Composable
 fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
@@ -277,10 +296,12 @@ fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelSmall.copy(color = danger)
     val warningCents = warningZoneCents(forecast, days)
+    val planOnly = MaterialTheme.colorScheme.outline
+    val usual = forecast.usualDailyCents > 0
     Canvas(modifier) {
         if (points.size < 2) return@Canvas
         val max = maxOf(points.maxOf { it.balanceCents }, warningCents).toFloat()
-        val min = minOf(points.minOf { it.balanceCents }, 0L).toFloat()
+        val min = minOf(points.minOf { it.usualBalanceCents }, points.minOf { it.balanceCents }, 0L).toFloat()
         val span = (max - min).coerceAtLeast(1f)
         // Небольшие поля, чтобы линия не обрезалась у краёв.
         val top = 6f
@@ -298,13 +319,17 @@ fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
         drawText(text, topLeft = Offset(size.width - text.size.width - 4f, (bufferY - text.size.height - 2f).coerceAtLeast(0f)))
 
         // Остаток меняется скачком в день операции, поэтому рисуем ступеньками.
-        val path = Path().apply {
-            moveTo(x(0), y(points[0].balanceCents))
+        fun steps(value: (DayPoint) -> Long) = Path().apply {
+            moveTo(x(0), y(value(points[0])))
             for (i in 1 until points.size) {
-                lineTo(x(i), y(points[i - 1].balanceCents))
-                lineTo(x(i), y(points[i].balanceCents))
+                lineTo(x(i), y(value(points[i - 1])))
+                lineTo(x(i), y(value(points[i])))
             }
         }
+        if (usual) {
+            drawPath(steps { it.balanceCents }, planOnly, style = Stroke(width = 2.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))))
+        }
+        val path = steps { it.usualBalanceCents }
         val stroke = Stroke(width = 5f)
         // Одна и та же линия красится по высоте: каждая зона вырезает свою часть.
         clipRect(top = 0f, bottom = warnY) { drawPath(path, ok, style = stroke) }

@@ -617,6 +617,31 @@ class ScreensTest {
         assertTrue(repo.forecast(repo.state.value, today).days.none { day -> day.events.any { it.planned.id == "trip" } })
     }
 
+    @Test fun chartShowsWhatHappensWithUsualSpending() {
+        // Месяц истории: каждый день покупки на 120 €, один раз — техника за 900 €.
+        val history = (1..30L).map { Transaction("g$it", today.minusDays(it), -12_000, "REWE", category = Category.GROCERIES, confidence = 1.0, source = TxSource.CSV) } +
+            Transaction("tv", today.minusDays(12), -90_000, "SATURN", category = Category.ONLINE, confidence = 1.0, source = TxSource.CSV)
+        val settled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")
+        val repo = repository(AppState(planned = plan, transactions = history, balanceCents = 250_000, balanceDate = today, manualSettled = settled))
+        val forecast = repo.forecast(repo.state.value, today)
+        // Разовая крупная покупка в привычный темп почти не попадает: считается как обычная, 31 покупка по 120 € за 30 дней.
+        assertEquals(12_400, forecast.usualDailyCents)
+        assertEquals(forecast.days[9].balanceCents - 10 * 12_400, forecast.days[9].usualBalanceCents)
+        val hit = forecast.firstUsualBelowBuffer!!
+        assertTrue(forecast.firstBelowBuffer == null && hit.date > today)
+
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Обычно сверх платежей плана", substring = true))
+        compose.onNodeWithText("Обычно сверх платежей плана уходит около 124,00\u00a0€ в день.", substring = true).assertExists()
+        compose.onNodeWithText("остаток опустится ниже подушки", substring = true).assertExists()
+        compose.onNodeWithText("━ если тратить как обычно").assertExists()
+        shoot("37-chart-usual")
+
+        // Без истории трат вторая линия и пояснение не показываются.
+        val empty = Repository(File(tmp.newFolder(), "state.json"), today, preset = { AppState(planned = plan, balanceCents = 250_000, balanceDate = today, manualSettled = settled) })
+        assertEquals(0, empty.forecast(empty.state.value, today).usualDailyCents)
+    }
+
     @Test fun importFindsRecurringAndSurvivesRestart() {
         val repo = repository()
         val summary = repo.importCsv(csv)

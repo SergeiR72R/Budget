@@ -57,6 +57,11 @@ data class LimitProgress(
     val freeLeftCents: Long get() = if (limitCents > 0) (flexibleLimitCents - irregularCents).coerceAtLeast(0) else 0
 }
 
+/**
+ * Привычные траты: [dailyCents] в день по истории за [days] дней; покупки крупнее [capCents] учтены как [capCents].
+ */
+data class Habit(val dailyCents: Long, val days: Int, val capCents: Long)
+
 object Budget {
     const val WARNING_PERCENT = 80L
     const val PACE_PERCENT = 50L
@@ -81,6 +86,34 @@ object Budget {
      * Расход по категориям за период. Возвраты уменьшают расход своей категории.
      * Операции без категории попадают в «Прочее», чтобы ни одна трата не терялась.
      */
+    /** За сколько последних дней считаем привычный темп трат. */
+    const val HABIT_WINDOW_DAYS = 90L
+    /** Меньше этого истории — темп слишком случаен, линию «как обычно» не показываем. */
+    const val HABIT_MIN_DAYS = 14L
+    private const val HABIT_MIN_PURCHASES = 10
+
+    /**
+     * Привычный темп трат сверх платежей плана — для линии прогноза «если тратить как обычно».
+     *
+     * Среднее за последние [HABIT_WINDOW_DAYS] дней, где каждая покупка учтена не больше 98-го процентиля их
+     * размеров: редкие крупные покупки (отпуск, техника) не повторяются каждый месяц и иначе завышали бы темп.
+     * На истории за полгода такая оценка ошибалась в сумме трат на 30 дней вперёд вдвое меньше простого
+     * среднего; разбивка по дням недели точности не добавляет — банк проводит покупки выходных в понедельник.
+     */
+    fun habit(txs: List<Transaction>, today: LocalDate): Habit? {
+        val first = txs.minOfOrNull { it.date } ?: return null
+        val from = maxOf(first, today.minusDays(HABIT_WINDOW_DAYS))
+        val days = ChronoUnit.DAYS.between(from, today)
+        if (days < HABIT_MIN_DAYS) return null
+        val sizes = txs.asSequence()
+            .filter { it.plannedId == null && it.isExpense && it.date >= from && it.date < today && (it.category ?: Category.OTHER).isSpending }
+            .map { -it.amountCents }
+            .sorted().toList()
+        if (sizes.size < HABIT_MIN_PURCHASES) return null
+        val cap = sizes[(sizes.size - 1) * 98 / 100]
+        return Habit(sizes.sumOf { minOf(it, cap) } / days, days.toInt(), cap)
+    }
+
     fun spentByCategory(txs: List<Transaction>, period: BudgetPeriod): Map<Category, Long> =
         txs.asSequence()
             .filter { it.date in period }

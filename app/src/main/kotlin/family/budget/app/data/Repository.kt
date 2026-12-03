@@ -80,6 +80,7 @@ class Repository(
         settled = Ledger.settledKeys(state.transactions) + state.manualSettled,
         bufferCents = state.bufferCents,
         partPaid = Ledger.partPaid(state.transactions),
+        usualDailyCents = Budget.habit(state.transactions, today)?.dailyCents ?: 0,
     )
 
     fun setBalance(cents: Long, today: LocalDate, nowMillis: Long = System.currentTimeMillis()) =

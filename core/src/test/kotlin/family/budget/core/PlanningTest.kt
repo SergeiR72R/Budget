@@ -446,3 +446,40 @@ class ManualLinkTest {
         assertTrue(early.any { it.planned.id == "trip" })
     }
 }
+
+class HabitTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val today = d("2026-12-03")
+    private fun buy(day: Int, cents: Long, category: Category = Category.GROCERIES, plannedId: String? = null) =
+        Transaction("t$day-$cents", today.minusDays(day.toLong()), -cents, "REWE", category = category, source = TxSource.CSV, plannedId = plannedId)
+
+    @Test fun usualSpendingIgnoresPlanTransfersAndTamesRareBigPurchases() {
+        // 60 дней по 30 € в день, одна покупка на 2 000 €, аренда по плану и перевод на свой счёт.
+        val daily = (1..60).map { buy(it, 3_000) }
+        val txs = daily + buy(10, 200_000, Category.TRAVEL) + buy(5, 90_000, Category.HOUSING, plannedId = "rent") + buy(7, 50_000, Category.TRANSFER) +
+            Transaction("in", today.minusDays(3), 300_000, "Muster GmbH", category = Category.INCOME)
+        val habit = assertNotNull(Budget.habit(txs, today))
+        assertEquals(60, habit.days)
+        // Крупная покупка учтена как обычная, поэтому темп — около 30 € в день, а не 63.
+        assertEquals(3_000, habit.capCents)
+        assertEquals(3_050, habit.dailyCents)
+        // Мало истории — оценки нет.
+        assertNull(Budget.habit(daily.take(13), today))
+        assertNull(Budget.habit(emptyList(), today))
+        // Старше 90 дней не считается.
+        assertEquals(90, assertNotNull(Budget.habit((1..200).map { buy(it, 3_000) }, today)).days)
+    }
+
+    @Test fun salaryWithDifferentAmountIsStillRecognised() {
+        val salary = Planned("salary", "Зарплата", 355_900, Schedule(Period.MONTHLY, d("2026-10-25"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME, matchPayee = "Muster GmbH")
+        val benefit = Planned("benefit", "Пособие", 50_000, Schedule(Period.MONTHLY, d("2026-10-30"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME, matchPayee = "Bundesagentur fuer Arbeit")
+        // Зарплата на 5 % меньше обычной (больничный) — та же зарплата, второй раз её прогноз не ждёт.
+        val paid = Transaction("s", d("2026-10-26"), 338_600, "Muster GmbH", type = TxType.SALARY, source = TxSource.CSV)
+        val linked = Ledger.add(emptyList(), listOf(paid), listOf(salary, benefit)).transactions.single()
+        assertEquals("salary@2026-10-25", linked.settledKey)
+        // Мелкая доплата от работодателя и Kindergeld от той же Bundesagentur — не зарплата и не пособие.
+        val extra = Transaction("e", d("2026-10-27"), 25_600, "Muster GmbH", source = TxSource.CSV)
+        val child = Transaction("k", d("2026-10-30"), 25_900, "Bundesagentur fuer Arbeit - Familienkasse", source = TxSource.CSV)
+        assertTrue(Ledger.add(emptyList(), listOf(extra, child), listOf(salary, benefit)).transactions.all { it.plannedId == null })
+    }
+}
