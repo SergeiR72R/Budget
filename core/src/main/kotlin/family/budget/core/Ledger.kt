@@ -10,6 +10,20 @@ data class ImportResult(
 )
 
 /**
+ * Как оплачен один платёж плана по журналу: [linked] — привязанные операции, [paidCents] — их сумма,
+ * [restCents] — сколько ещё ждёт прогноз (0, если платёж закрыт).
+ */
+data class PaymentState(val linked: List<Transaction>, val closed: Boolean, val paidCents: Long, val restCents: Long) {
+    val partlyPaid: Boolean get() = !closed && linked.isNotEmpty()
+}
+
+/** Остаток платежа после частичных оплат на [paidCents]; 0 — оплачен полностью (или с избытком). */
+fun Planned.restAfter(paidCents: Long): Long {
+    val rest = amountCents - paidCents
+    return if ((rest > 0) == (amountCents > 0) && rest != 0L) rest else 0
+}
+
+/**
  * Журнал операций: единая точка, через которую в приложение попадают SMS, строки выписки и ручной ввод.
  * Здесь операция получает категорию, склеивается с дубликатом из другого источника и привязывается к плану.
  */
@@ -55,13 +69,30 @@ object Ledger {
         return transactions.sortedBy { it.date }.map { tx ->
             // Привязка к удалённому платежу снимается, категория определяется заново.
             val clean = if (tx.plannedId != null && tx.plannedId !in known) {
-                categorizer.apply(tx.copy(plannedId = null, plannedDate = null, categorySource = if (tx.categorySource == CategorySource.PLANNED) CategorySource.NONE else tx.categorySource))
+                categorizer.apply(tx.copy(plannedId = null, plannedDate = null, partial = false, categorySource = if (tx.categorySource == CategorySource.PLANNED) CategorySource.NONE else tx.categorySource))
             } else tx
             link(clean, planned, settled).also { linked -> linked.settledKey?.let { settled += it } }
         }.sortedByDescending { it.date }
     }
 
     fun settledKeys(transactions: List<Transaction>): Set<String> = transactions.mapNotNullTo(HashSet()) { it.settledKey }
+
+    /** Сколько уже внесено частями по платежам плана: ключ платежа -> сумма со знаком. */
+    fun partPaid(transactions: List<Transaction>): Map<String, Long> =
+        transactions.filter { it.partial && it.linkKey != null }.groupBy({ it.linkKey!! }, { it.amountCents }).mapValues { it.value.sum() }
+
+    /**
+     * Состояние оплаты платежа [planned] на дату [date]. Закрыт, если есть операция, привязанная целиком,
+     * платёж отмечен оплаченным вручную или части в сумме покрыли план.
+     */
+    fun payment(transactions: List<Transaction>, planned: Planned, date: LocalDate, manualSettled: Set<String> = emptySet()): PaymentState {
+        val key = ForecastEngine.key(planned.id, date)
+        val linked = transactions.filter { it.linkKey == key }
+        val paid = linked.sumOf { it.amountCents }
+        val rest = planned.restAfter(paid)
+        val closed = key in manualSettled || linked.any { !it.partial } || (linked.isNotEmpty() && rest == 0L)
+        return PaymentState(linked, closed, paid, if (closed) 0 else rest)
+    }
 
     /**
      * SMS обрезает название до девяти символов, и правила его не узнают. Если в журнале уже есть операция
@@ -77,19 +108,23 @@ object Ledger {
 
     /**
      * Ручная привязка: операции [ids] объявляются оплатой платежа [planned] на дату [date]. Суммы не сверяются —
-     * платёж считается закрытым целиком, даже если заплачено частями или не ровно столько.
+     * платёж считается закрытым целиком, даже если заплачено частями или не ровно столько. С [partial] операции
+     * засчитываются как часть оплаты: платёж остаётся в прогнозе на остаток, пока его не закроют другие операции.
      */
-    fun attach(transactions: List<Transaction>, ids: Set<String>, planned: Planned, date: LocalDate): List<Transaction> =
+    fun attach(transactions: List<Transaction>, ids: Set<String>, planned: Planned, date: LocalDate, partial: Boolean = false): List<Transaction> =
         transactions.map { tx ->
             if (tx.id !in ids) tx
-            else tx.copy(plannedId = planned.id, plannedDate = date, category = planned.category, categorySource = CategorySource.PLANNED, confidence = 1.0, noAutoLink = false)
+            else tx.copy(
+                plannedId = planned.id, plannedDate = date, partial = partial,
+                category = planned.category, categorySource = CategorySource.PLANNED, confidence = 1.0, noAutoLink = false,
+            )
         }
 
     /** Снять привязку к платежу плана; категория определяется заново по обычным правилам, сама операция больше не привязывается. */
     fun detach(transactions: List<Transaction>, ids: Set<String>, categorizer: Categorizer = Categorizer()): List<Transaction> =
         transactions.map { tx ->
             if (tx.id !in ids || tx.plannedId == null) tx
-            else categorizer.apply(tx.copy(plannedId = null, plannedDate = null, categorySource = CategorySource.NONE, noAutoLink = true))
+            else categorizer.apply(tx.copy(plannedId = null, plannedDate = null, partial = false, categorySource = CategorySource.NONE, noAutoLink = true))
         }
 
     private fun link(tx: Transaction, planned: List<Planned>, settled: Set<String>): Transaction {

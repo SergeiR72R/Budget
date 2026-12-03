@@ -422,6 +422,25 @@ class ManualLinkTest {
         assertEquals(null, Ledger.relink(free, listOf(salary, rent, trip)).single().plannedId)
         assertEquals("trip", Ledger.relink(listOf(a.copy(amountCents = -52_000)), listOf(salary, rent, trip)).single().plannedId)
 
+        // Частичная оплата: 200 € внесено — в прогнозе остаётся 320 €, платёж не закрыт.
+        val part = Ledger.attach(journal, setOf("a"), trip, d("2026-12-20"), partial = true)
+        assertEquals(null, part.first { it.id == "a" }.settledKey)
+        assertEquals("trip@2026-12-20", part.first { it.id == "a" }.linkKey)
+        val state = Ledger.payment(part, trip, d("2026-12-20"))
+        assertEquals(listOf(false, true, -20_000L, -32_000L), listOf(state.closed, state.partlyPaid, state.paidCents, state.restCents))
+        val partly = ForecastEngine.run(d("2026-12-19"), 200_000, listOf(salary, rent, trip), settled = Ledger.settledKeys(part), partPaid = Ledger.partPaid(part))
+        val rest = partly.days.flatMap { it.events }.single { it.planned.id == "trip" }
+        assertEquals(-32_000L to -20_000L, rest.planned.amountCents to rest.paidCents)
+        assertEquals(before.reservedUntilIncomeCents - 20_000, partly.reservedUntilIncomeCents)
+        // Вторая операция закрывает платёж целиком, хотя вместе выходит на 20 € меньше плана.
+        val closed = Ledger.attach(part, setOf("b"), trip, d("2026-12-20"))
+        assertTrue(Ledger.payment(closed, trip, d("2026-12-20")).let { it.closed && it.restCents == 0L && it.paidCents == -50_000L })
+        assertEquals(after.reservedUntilIncomeCents, ForecastEngine.run(d("2026-12-19"), 200_000, listOf(salary, rent, trip), settled = Ledger.settledKeys(closed), partPaid = Ledger.partPaid(closed)).reservedUntilIncomeCents)
+        // Две части, которые в сумме покрывают план, закрывают платёж и без явной отметки.
+        val both = Ledger.attach(part, setOf("b"), trip.copy(amountCents = -50_000), d("2026-12-20"), partial = true)
+        assertTrue(Ledger.payment(both, trip.copy(amountCents = -50_000), d("2026-12-20")).closed)
+        assertTrue(ForecastEngine.run(d("2026-12-19"), 200_000, listOf(trip.copy(amountCents = -50_000)), partPaid = Ledger.partPaid(both)).days.none { it.events.isNotEmpty() })
+
         // Разовый платёж предлагается и задолго до срока: частями его платят заранее.
         val early = Matcher.openOccurrences(listOf(salary, rent, trip), income = false, around = d("2026-08-01"))
         assertTrue(early.any { it.planned.id == "trip" })

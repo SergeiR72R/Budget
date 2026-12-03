@@ -92,7 +92,7 @@ fun CalendarScreen(forecast: Forecast, padding: PaddingValues, balanceKnown: Boo
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text(event.planned.name)
-                        Text(event.planned.category.title + if (event.overdue) " · ожидалось ${event.nominalDate.format(dayMonth)}" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        Text(event.planned.category.title + (if (event.overdue) " · ожидалось ${event.nominalDate.format(dayMonth)}" else "") + (if (event.paidCents != 0L) " · остаток, уже внесено ${Money.format(event.paidCents)}" else ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     }
                     Text(Money.format(event.planned.amountCents, withSign = true), fontWeight = FontWeight.Medium, color = if (event.planned.isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }

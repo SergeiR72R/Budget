@@ -3,7 +3,11 @@ package family.budget.core
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-data class ForecastEvent(val planned: Planned, val nominalDate: LocalDate, val overdue: Boolean = false)
+/**
+ * Ожидаемая операция. Если платёж уже частично оплачен, сумма в [planned] — только остаток,
+ * а [paidCents] — сколько внесено раньше.
+ */
+data class ForecastEvent(val planned: Planned, val nominalDate: LocalDate, val overdue: Boolean = false, val paidCents: Long = 0)
 
 data class DayPoint(
     val date: LocalDate,
@@ -59,6 +63,7 @@ object ForecastEngine {
     /**
      * @param settled идентификаторы уже состоявшихся операций в виде "plannedId@номинальная-дата", см. [key]
      * @param dailyVariableCents сколько семья тратит в день сверх регулярных списаний (для линии «как сейчас»)
+     * @param partPaid сколько уже внесено частями по платежам, см. [Ledger.partPaid]: в прогнозе остаётся только остаток
      */
     fun run(
         today: LocalDate,
@@ -68,6 +73,7 @@ object ForecastEngine {
         bufferCents: Long = 15_000,
         horizonDays: Long = DEFAULT_HORIZON_DAYS,
         dailyVariableCents: Long = 0,
+        partPaid: Map<String, Long> = emptyMap(),
     ): Forecast {
         val end = today.plusDays(horizonDays)
         val byDate = HashMap<LocalDate, MutableList<ForecastEvent>>()
@@ -82,15 +88,18 @@ object ForecastEngine {
                 effective.schedule.copy(shift = DayShift.NONE).occurrences(today.minusDays(GRACE_DAYS + 10), end).associateBy { BankDays.shift(it, shift) }
             }
             for (date in effective.occurrences(today.minusDays(GRACE_DAYS), end)) {
-                if (key(p.id, date) in settled) continue
-                if (nominalByActual[date]?.let { key(p.id, it) in settled } == true) continue
+                val nominal = nominalByActual[date] ?: date
+                if (key(p.id, date) in settled || key(p.id, nominal) in settled) continue
+                val paid = (partPaid[key(p.id, nominal)] ?: 0) + if (nominal != date) partPaid[key(p.id, date)] ?: 0 else 0
+                // Части в сумме покрыли план — платёж состоялся.
+                if (paid != 0L && p.restAfter(paid) == 0L) continue
                 val overdue = date < today
                 val actual = when {
                     !overdue -> date
                     p.isIncome -> BankDays.shift(today.plusDays(1), DayShift.NEXT_BUSINESS_DAY)
                     else -> today
                 }
-                byDate.getOrPut(actual) { ArrayList() } += ForecastEvent(p, date, overdue)
+                byDate.getOrPut(actual) { ArrayList() } += ForecastEvent(if (paid == 0L) p else p.copy(amountCents = p.restAfter(paid)), date, overdue, paid)
             }
         }
 

@@ -95,6 +95,7 @@ object Matcher {
             plannedId = csv.plannedId ?: other.plannedId,
             plannedDate = if (csv.plannedId != null) csv.plannedDate else other.plannedDate,
             noAutoLink = a.noAutoLink || b.noAutoLink,
+            partial = if (csv.plannedId != null) csv.partial else other.partial,
         )
     }
 }

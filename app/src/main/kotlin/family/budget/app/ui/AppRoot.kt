@@ -128,7 +128,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
         if (journal) {
             JournalScreen(
                 state, today, padding, onBack = { journal = false }, onSetCategory = repository::setCategory,
-                onLink = repository::linkToPlanned, onUnlink = repository::unlink,
+                onLink = { ids, plannedId, date, partial -> repository.linkToPlanned(ids, plannedId, date, partial) }, onUnlink = repository::unlink,
             )
             return@Scaffold
         }

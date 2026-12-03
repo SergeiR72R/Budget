@@ -42,13 +42,12 @@ import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
 import family.budget.core.Category
 import family.budget.core.DayShift
-import family.budget.core.ForecastEngine
 import family.budget.core.Ledger
 import family.budget.core.Money
 import family.budget.core.Period
 import family.budget.core.Planned
 import family.budget.core.Schedule
-import family.budget.core.Transaction
+import family.budget.core.PaymentState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -94,7 +93,6 @@ fun RecurringScreen(
     val regular = state.planned.filter { !it.isOneTime }
     val incomes = regular.filter { it.isIncome }.sortedByDescending { it.amountCents }
     val expenses = regular.filter { !it.isIncome }.sortedBy { runCatching { it.schedule.next(today) }.getOrDefault(LocalDate.MAX) }
-    val settled = remember(state.transactions, state.manualSettled) { Ledger.settledKeys(state.transactions) + state.manualSettled }
     // Разовые: сначала предстоящие по дате, затем недавно прошедшие.
     val oneTime = state.planned.filter { it.isOneTime && it.schedule.anchor >= today.minusDays(KEEP_ONE_TIME_DAYS) }
         .sortedWith(compareBy<Planned> { it.schedule.anchor < today }.thenBy { it.schedule.anchor })
@@ -135,10 +133,9 @@ fun RecurringScreen(
         if (oneTime.isNotEmpty()) {
             item { SectionTitle("Разовые платежи") }
             items(oneTime, key = { it.id }) { p ->
-                val done = ForecastEngine.key(p.id, p.schedule.anchor) in settled
+                val pay = Ledger.payment(state.transactions, p, p.schedule.anchor, state.manualSettled)
                 Row(Modifier.fillMaxWidth().clickable { editing = p }.padding(vertical = 6.dp)) {
-                    val paid = state.transactions.filter { it.plannedId == p.id && it.plannedDate == p.schedule.anchor }
-                    PlannedSummary(p, today, Modifier.weight(1f), done = done, paid = paid)
+                    PlannedSummary(p, today, Modifier.weight(1f), pay = pay)
                 }
                 HorizontalDivider()
             }
@@ -175,21 +172,24 @@ private fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typogr
 private fun EmptyHint(text: String) = Text(text, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
 
 @Composable
-private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier, done: Boolean = false, paid: List<Transaction> = emptyList()) {
+private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier, pay: PaymentState? = null) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         CategoryBadge(p.category)
         Column(Modifier.weight(1f)) {
             Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             val next = p.copy(active = true).occurrences(today, today.plusMonths(13)).firstOrNull()
             val date = p.schedule.anchor
-            val parts = if (p.isOneTime) listOf(
+            val parts = if (p.isOneTime) listOfNotNull(
                 "один раз · ${date.format(fullDate)}",
+                // Оплачен частично: остаток продолжает ждать в прогнозе.
+                pay?.takeIf { it.partlyPaid }?.let { "внесено ${Money.format(it.paidCents, withSign = true)}, осталось ${Money.format(it.restCents, withSign = true)}" },
                 when {
                     // Закрыт операциями из журнала — показываем, сколькими и на какую сумму (она может отличаться от плана).
-                    paid.isNotEmpty() -> (if (p.isIncome) "получено: " else "оплачено: ") + operations(paid.size) + " на " + Money.format(paid.sumOf { it.amountCents }, withSign = true)
-                    done -> if (p.isIncome) "получено" else "оплачено"
+                    pay?.closed == true && pay.linked.isNotEmpty() -> (if (p.isIncome) "получено: " else "оплачено: ") + operations(pay.linked.size) + " на " + Money.format(pay.paidCents, withSign = true)
+                    pay?.closed == true -> if (p.isIncome) "получено" else "оплачено"
                     date < today -> "дата прошла — в банке не найден"
                     date == today -> "сегодня"
+                    pay?.partlyPaid == true -> "через ${ChronoUnit.DAYS.between(today, date)} дн. — остаток отложен в прогнозе"
                     else -> "через ${ChronoUnit.DAYS.between(today, date)} дн. — деньги отложены в прогнозе"
                 },
             ) else listOfNotNull(

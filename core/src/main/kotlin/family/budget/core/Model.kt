@@ -69,9 +69,14 @@ data class Transaction(
     val plannedDate: LocalDate? = null,
     /** Пользователь сам отвязал операцию от платежа плана — автоматически её больше не привязываем. */
     val noAutoLink: Boolean = false,
+    /** Операция — только часть оплаты платежа плана: остаток по нему продолжает ждать в прогнозе. */
+    val partial: Boolean = false,
 ) {
-    /** Ключ состоявшегося планового платежа для прогноза, см. [ForecastEngine.key]. */
-    val settledKey: String? get() = if (plannedId != null && plannedDate != null) ForecastEngine.key(plannedId, plannedDate) else null
+    /** Ключ платежа плана, к которому привязана операция (целиком или как часть), см. [ForecastEngine.key]. */
+    val linkKey: String? get() = if (plannedId != null && plannedDate != null) ForecastEngine.key(plannedId, plannedDate) else null
+
+    /** Ключ состоявшегося планового платежа для прогноза. Часть оплаты платёж не закрывает. */
+    val settledKey: String? get() = if (partial) null else linkKey
 
     val isExpense: Boolean get() = amountCents < 0
     val needsReview: Boolean get() = category == null || confidence < Categorizer.REVIEW_THRESHOLD

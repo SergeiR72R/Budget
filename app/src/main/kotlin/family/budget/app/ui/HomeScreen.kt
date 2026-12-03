@@ -202,7 +202,8 @@ fun HomeScreen(
                     Text(event.planned.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                     val left = event.planned.remaining(event.nominalDate)?.let { " · осталось платежей: $it" }.orEmpty()
                     val status = if (event.overdue) "ждали ${event.nominalDate.format(dayMonth)}, в банке пока не видно" else date.relative(today)
-                    Text(status + left, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    val part = if (event.paidCents != 0L) " · остаток, уже внесено ${Money.format(event.paidCents)}" else ""
+                    Text(status + left + part, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     if (event.overdue) {
                         TextButton(onClick = { onMarkSettled(ForecastEngine.key(event.planned.id, event.nominalDate)) }, contentPadding = PaddingValues(0.dp)) {
                             Text(if (event.planned.isIncome) "Уже пришло" else "Уже списано")

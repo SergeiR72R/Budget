@@ -79,6 +79,7 @@ class Repository(
         planned = state.planned,
         settled = Ledger.settledKeys(state.transactions) + state.manualSettled,
         bufferCents = state.bufferCents,
+        partPaid = Ledger.partPaid(state.transactions),
     )
 
     fun setBalance(cents: Long, today: LocalDate, nowMillis: Long = System.currentTimeMillis()) =
@@ -192,11 +193,12 @@ class Repository(
 
     /**
      * Ручная привязка: операции [txIds] — это оплата платежа [plannedId] на дату [date]. Платёж закрывается целиком,
-     * какой бы ни была сумма; прогноз перестаёт его ждать.
+     * какой бы ни была сумма; прогноз перестаёт его ждать. С [partial] это только часть оплаты: в плане и прогнозе
+     * остаётся остаток, который потом закрывают другие операции.
      */
-    fun linkToPlanned(txIds: Set<String>, plannedId: String, date: LocalDate) = update { s ->
+    fun linkToPlanned(txIds: Set<String>, plannedId: String, date: LocalDate, partial: Boolean = false) = update { s ->
         val planned = s.planned.firstOrNull { it.id == plannedId } ?: return@update s
-        s.copy(transactions = Ledger.attach(s.transactions, txIds, planned, date))
+        s.copy(transactions = Ledger.attach(s.transactions, txIds, planned, date, partial))
     }
 
     /** Снять привязку операций к платежу плана: платёж возвращается в прогноз, если его больше ничто не закрывает. */

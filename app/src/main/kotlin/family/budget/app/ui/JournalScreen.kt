@@ -38,9 +38,12 @@ import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
 import family.budget.core.Category
 import family.budget.core.CategorySource
+import family.budget.core.Ledger
 import family.budget.core.Matcher
 import family.budget.core.Money
+import family.budget.core.PaymentState
 import family.budget.core.Planned
+import family.budget.core.restAfter
 import family.budget.core.Transaction
 import family.budget.core.TxSource
 import java.time.LocalDate
@@ -91,7 +94,7 @@ fun operations(n: Int): String = "$n " + when {
 @Composable
 fun JournalScreen(
     state: AppState, today: LocalDate, padding: PaddingValues, onBack: () -> Unit, onSetCategory: (String, Category) -> Unit,
-    onLink: (Set<String>, String, LocalDate) -> Unit = { _, _, _ -> }, onUnlink: (Set<String>) -> Unit = {},
+    onLink: (Set<String>, String, LocalDate, Boolean) -> Unit = { _, _, _, _ -> }, onUnlink: (Set<String>) -> Unit = {},
 ) {
     var filter by rememberSaveable { mutableStateOf(JournalFilter.ALL) }
     var category by rememberSaveable { mutableStateOf<Category?>(null) }
@@ -106,8 +109,8 @@ fun JournalScreen(
     val open = openId?.let { id -> state.transactions.firstOrNull { it.id == id } }
     val chosen = if (open != null) listOf(open) else state.transactions.filter { it.id in selected }
     if (linking && chosen.isNotEmpty()) {
-        PaymentPicker(chosen, state, padding, onDismiss = { linking = false }) { match ->
-            onLink(chosen.mapTo(HashSet()) { it.id }, match.planned.id, match.nominalDate)
+        PaymentPicker(chosen, state, padding, onDismiss = { linking = false }) { match, partial ->
+            onLink(chosen.mapTo(HashSet()) { it.id }, match.planned.id, match.nominalDate, partial)
             linking = false
             selecting = false
             selected = emptyList()
@@ -122,6 +125,7 @@ fun JournalScreen(
         OperationDetails(
             open, state, padding, onBack = { openId = null }, onChangeCategory = { picking = true },
             onLink = { linking = true }, onUnlink = { onUnlink(setOf(open.id)) },
+            onClose = { owner, date -> onLink(setOf(open.id), owner.id, date, false) },
         )
         return
     }
@@ -200,7 +204,7 @@ fun JournalScreen(
                         )
                         plannedNames[tx.plannedId]?.let { name ->
                             Text(
-                                (if (tx.isExpense) "Оплата платежа «" else "Поступление по плану «") + name + "»",
+                                (if (tx.partial) "Часть оплаты платежа «" else if (tx.isExpense) "Оплата платежа «" else "Поступление по плану «") + name + "»",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -234,19 +238,27 @@ fun JournalScreen(
 }
 
 /**
- * Выбор платежа плана, который закрывают операции [chosen]. Сумма не сверяется: платёж считается оплаченным целиком.
- * Уже закрытые платежи тоже показаны — к ним можно добавить ещё одну часть оплаты.
+ * Выбор платежа плана, который оплачивают операции [chosen], и способа: закрыть платёж целиком (сумма не сверяется)
+ * или засчитать как часть оплаты — тогда остаток продолжает ждать в плане. Уже закрытые платежи тоже показаны.
  */
 @Composable
-private fun PaymentPicker(chosen: List<Transaction>, state: AppState, padding: PaddingValues, onDismiss: () -> Unit, onPick: (Matcher.PlannedMatch) -> Unit) {
-    BackHandler(onBack = onDismiss)
+private fun PaymentPicker(chosen: List<Transaction>, state: AppState, padding: PaddingValues, onDismiss: () -> Unit, onPick: (Matcher.PlannedMatch, Boolean) -> Unit) {
     val muted = MaterialTheme.colorScheme.outline
     val total = chosen.sumOf { it.amountCents }
     val ids = chosen.mapTo(HashSet()) { it.id }
     val options = remember(state.planned, chosen) { Matcher.openOccurrences(state.planned, income = total > 0, around = chosen.maxOf { it.date }) }
-    // Что уже привязано к каждому платежу другими операциями.
-    val paid = remember(state.transactions, ids) { state.transactions.filter { it.settledKey != null && it.id !in ids }.groupBy { it.settledKey!! } }
+    // Как каждый платёж уже оплачен другими операциями.
+    val others = remember(state.transactions, ids) { state.transactions.filter { it.id !in ids } }
+    fun paymentOf(match: Matcher.PlannedMatch) = Ledger.payment(others, match.planned, match.nominalDate, state.manualSettled)
     val (once, regular) = options.partition { it.planned.isOneTime }
+
+    var pickedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val picked = options.firstOrNull { it.key == pickedKey }
+    if (picked != null) {
+        PaymentMode(chosen, picked, paymentOf(picked), padding, onBack = { pickedKey = null }) { partial -> onPick(picked, partial) }
+        return
+    }
+    BackHandler(onBack = onDismiss)
 
     LazyColumn(Modifier.padding(padding).padding(horizontal = 16.dp)) {
         item {
@@ -257,8 +269,7 @@ private fun PaymentPicker(chosen: List<Transaction>, state: AppState, padding: P
                 style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Платёж будет считаться ${if (total > 0) "полученным" else "оплаченным"} полностью, даже если сумма немного отличается. " +
-                    "Прогноз перестанет ${if (total > 0) "его ждать" else "откладывать на него деньги"}.",
+                "Выберите платёж — дальше можно закрыть его полностью или засчитать ${if (chosen.size > 1) "операции" else "операцию"} как часть оплаты.",
                 style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 4.dp),
             )
             OutlinedButton(onClick = onDismiss, modifier = Modifier.padding(vertical = 8.dp)) { Text("Отмена") }
@@ -277,14 +288,16 @@ private fun PaymentPicker(chosen: List<Transaction>, state: AppState, padding: P
             }
             items(matches, key = { it.key }) { match ->
                 val p = match.planned
-                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onPick(match) }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val pay = paymentOf(match)
+                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { pickedKey = match.key }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CategoryBadge(p.category)
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(match.nominalDate.format(fullDate) + if (p.isOneTime) " · один раз" else " · ${p.schedule.period.title}", style = MaterialTheme.typography.bodySmall, color = muted)
-                        paid[match.key]?.let { others ->
+                        if (pay.linked.isNotEmpty()) {
                             Text(
-                                "уже привязано: ${operations(others.size)} на ${Money.format(others.sumOf { it.amountCents }, withSign = true)}",
+                                if (pay.closed) "уже закрыт: ${operations(pay.linked.size)} на ${Money.format(pay.paidCents, withSign = true)}"
+                                else "внесено ${Money.format(pay.paidCents, withSign = true)}, осталось ${Money.format(pay.restCents, withSign = true)}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -298,11 +311,66 @@ private fun PaymentPicker(chosen: List<Transaction>, state: AppState, padding: P
     }
 }
 
+/**
+ * Второй шаг привязки: закрыть платёж [match] операциями [chosen] целиком или засчитать их как часть оплаты.
+ * [before] — как платёж уже оплачен другими операциями.
+ */
+@Composable
+private fun PaymentMode(
+    chosen: List<Transaction>, match: Matcher.PlannedMatch, before: PaymentState, padding: PaddingValues,
+    onBack: () -> Unit, onChoose: (partial: Boolean) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val muted = MaterialTheme.colorScheme.outline
+    val p = match.planned
+    val total = chosen.sumOf { it.amountCents }
+    // Что останется в плане, если засчитать выбранное как часть оплаты.
+    val rest = if (before.closed) 0 else p.restAfter(before.paidCents + total)
+    Column(Modifier.padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(p.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+        Text("${match.nominalDate.format(fullDate)} · по плану ${Money.format(p.amountCents, withSign = true)}", style = MaterialTheme.typography.bodyLarge)
+        if (before.linked.isNotEmpty()) {
+            Text(
+                (if (before.closed) "Уже закрыт: " else "Уже внесено: ") + "${Money.format(before.paidCents, withSign = true)} (${operations(before.linked.size)})",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text("Выбрано: ${operations(chosen.size)} на ${Money.format(total, withSign = true)}", style = MaterialTheme.typography.bodyMedium)
+
+        Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(onClick = { onChoose(false) }) { Text("Закрыть платёж полностью") }
+                Text(
+                    "Больше по нему платить не нужно, даже если сумма отличается от плана. " +
+                        "Прогноз перестанет ${if (p.isIncome) "его ждать" else "откладывать на него деньги"}.",
+                    style = MaterialTheme.typography.bodySmall, color = muted,
+                )
+            }
+        }
+        if (rest != 0L) {
+            Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { onChoose(true) }) { Text("Это часть оплаты") }
+                    Text("В плане останется ${Money.format(rest, withSign = true)}", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Прогноз продолжит ${if (p.isIncome) "ждать остаток" else "держать деньги на остаток"} до ${match.nominalDate.format(fullDate)}. " +
+                            "Позже его можно закрыть другими операциями.",
+                        style = MaterialTheme.typography.bodySmall, color = muted,
+                    )
+                }
+            }
+        } else if (!before.closed) {
+            Text("Вместе с уже внесённым это покрывает план целиком.", style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 8.dp))
+        }
+        OutlinedButton(onClick = onBack, modifier = Modifier.padding(vertical = 12.dp)) { Text("Назад") }
+    }
+}
+
 /** Всё, что известно об одной операции. */
 @Composable
 private fun OperationDetails(
     tx: Transaction, state: AppState, padding: PaddingValues, onBack: () -> Unit, onChangeCategory: () -> Unit,
-    onLink: () -> Unit, onUnlink: () -> Unit,
+    onLink: () -> Unit, onUnlink: () -> Unit, onClose: (Planned, LocalDate) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val muted = MaterialTheme.colorScheme.outline
@@ -337,7 +405,7 @@ private fun OperationDetails(
             Button(onClick = onChangeCategory) { Text("Изменить категорию") }
             OutlinedButton(onClick = onBack) { Text("Назад") }
         }
-        PlannedLink(tx, state, onLink, onUnlink)
+        PlannedLink(tx, state, onLink, onUnlink, onClose)
 
         Field("Описание платежа", tx.purpose.ifBlank { "Банк не передал описание" + if (tx.source == TxSource.SMS) " — оно появится после импорта выписки" else "" })
         Field("Дата", tx.date.format(fullDate))
@@ -361,26 +429,36 @@ private fun OperationDetails(
 
 /** Какой платёж плана закрывает операция — или кнопка, чтобы указать его вручную. */
 @Composable
-private fun PlannedLink(tx: Transaction, state: AppState, onLink: () -> Unit, onUnlink: () -> Unit) {
+private fun PlannedLink(tx: Transaction, state: AppState, onLink: () -> Unit, onUnlink: () -> Unit, onClose: (Planned, LocalDate) -> Unit) {
     val owner: Planned? = state.planned.firstOrNull { it.id == tx.plannedId }
     val date = tx.plannedDate
     if (owner == null || date == null) {
         OutlinedButton(onClick = onLink, modifier = Modifier.padding(bottom = 8.dp)) { Text("Привязать к запланированному платежу") }
         return
     }
-    val together = state.transactions.filter { it.settledKey == tx.settledKey }
+    val pay = Ledger.payment(state.transactions, owner, date, state.manualSettled)
+    val plan = Money.format(owner.amountCents, withSign = true)
     Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(if (tx.isExpense) "Оплата запланированного платежа" else "Поступление по плану", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+            Text(
+                if (pay.partlyPaid) "Часть оплаты запланированного платежа" else if (tx.isExpense) "Оплата запланированного платежа" else "Поступление по плану",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+            )
             Text("${owner.name} · ${date.format(fullDate)}", style = MaterialTheme.typography.titleMedium)
             Text(
-                (if (together.size > 1) "Платёж закрыт полностью: ${operations(together.size)} на ${Money.format(together.sumOf { it.amountCents }, withSign = true)}"
-                else "Платёж закрыт этой операцией") + ", по плану ${Money.format(owner.amountCents, withSign = true)}.",
+                when {
+                    pay.partlyPaid -> "Внесено ${Money.format(pay.paidCents, withSign = true)} из $plan (${operations(pay.linked.size)}). В плане остаётся ${Money.format(pay.restCents, withSign = true)}."
+                    pay.linked.size > 1 -> "Платёж закрыт полностью: ${operations(pay.linked.size)} на ${Money.format(pay.paidCents, withSign = true)}, по плану $plan."
+                    else -> "Платёж закрыт этой операцией, по плану $plan."
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (pay.partlyPaid) {
+                Button(onClick = { onClose(owner, date) }, modifier = Modifier.padding(top = 4.dp)) { Text("Остаток не нужен — закрыть платёж") }
+            }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onUnlink) { Text("Отвязать") }
-                OutlinedButton(onClick = onLink) { Text("Другой платёж") }
+                OutlinedButton(onClick = onLink) { Text("Изменить") }
             }
         }
     }

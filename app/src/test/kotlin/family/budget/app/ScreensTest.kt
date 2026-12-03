@@ -490,6 +490,8 @@ class ScreensTest {
         compose.onNodeWithText("Разовые платежи").assertExists()
         shoot("29-payment-picker")
         compose.onNodeWithText("Жильё в отпуске").performClick()
+        compose.onNodeWithText("В плане останется −20,00\u00a0€").assertExists()
+        compose.onNodeWithText("Закрыть платёж полностью").performClick()
 
         // Обе операции — оплата запланированного платежа: он закрыт целиком, хотя заплачено на 20 € меньше.
         val linked = repo.state.value.transactions
@@ -529,6 +531,90 @@ class ScreensTest {
         val restored = Repository(File(tmp.root, "state.json"), today).state.value
         assertEquals(repo.state.value, restored)
         assertTrue(restored.transactions.all { it.noAutoLink })
+    }
+
+    @Test fun partialPaymentLeavesTheRestInThePlan() {
+        // Запланировано 520 €. Сначала списали 200 € — это часть; потом 300 € — ими платёж закрывается.
+        val trip = Planned("trip", "Жильё в отпуске", -52_000, Schedule(Period.ONCE, d("2026-12-20")), Category.TRAVEL)
+        val repo = repository(AppState(planned = plan + trip, balanceCents = 250_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
+        repo.importSms(listOf(sms("2026-12-01T10:00:00", """
+            Umsatzwecker:
+            FEWO NORD.: -200,00 EUR
+            Neuer Saldo zu Konto *1234: 2.800,00 EUR
+            Ihre Sparkasse
+        """)), zone)
+        val before = repo.forecast(repo.state.value, today)
+
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Все операции"))
+        compose.onNodeWithText("Все операции").performClick()
+        compose.onNodeWithText("FEWO NORD").performClick()
+        compose.onNodeWithText("Привязать к запланированному платежу").performClick()
+        compose.onNodeWithText("Жильё в отпуске").performClick()
+        compose.onNodeWithText("В плане останется −320,00\u00a0€").assertExists()
+        shoot("33-payment-mode")
+        compose.onNodeWithText("Это часть оплаты").performClick()
+
+        // Платёж не закрыт: в прогнозе остаётся 320 €, резерв уменьшился ровно на внесённые 200 €.
+        val first = repo.state.value.transactions.single()
+        assertEquals(listOf(true, "trip@2026-12-20", null), listOf(first.partial, first.linkKey, first.settledKey))
+        assertEquals(Category.TRAVEL, first.category)
+        val partly = repo.forecast(repo.state.value, today)
+        val rest = partly.days.flatMap { it.events }.single { it.planned.id == "trip" }
+        assertEquals(-32_000L to -20_000L, rest.planned.amountCents to rest.paidCents)
+        assertEquals(before.reservedUntilIncomeCents - 20_000, partly.reservedUntilIncomeCents)
+        assertEquals(before.freeNowCents + 20_000, partly.freeNowCents)
+        compose.onNodeWithText("Часть оплаты запланированного платежа").assertExists()
+        compose.onNodeWithText("Внесено −200,00\u00a0€ из −520,00\u00a0€ (1 операция). В плане остаётся −320,00\u00a0€.").assertExists()
+        shoot("34-operation-part")
+        compose.onNodeWithText("Назад").performClick()
+        compose.onNodeWithText("Часть оплаты платежа «Жильё в отпуске»").assertExists()
+
+        // На главной и в плане виден остаток.
+        compose.onNodeWithText("Главная").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Жильё в отпуске"))
+        compose.onNodeWithText("остаток, уже внесено", substring = true).assertExists()
+        compose.onNodeWithText("−320,00\u00a0€").assertExists()
+        shoot("35-home-rest")
+        compose.onNodeWithText("Платежи", substring = true).performClick()
+        compose.onNodeWithText("внесено −200,00\u00a0€, осталось −320,00\u00a0€", substring = true).assertExists()
+        shoot("36-one-time-part")
+
+        // Отметки переживают запись на диск и чтение.
+        assertEquals(repo.state.value, Repository(File(tmp.root, "state.json"), today).state.value)
+
+        // Пришло второе списание — им платёж закрывается полностью.
+        repo.importSms(listOf(sms("2026-12-03T09:00:00", """
+            Umsatzwecker:
+            PAYONE GM.: -300,00 EUR
+            Neuer Saldo zu Konto *1234: 2.200,00 EUR
+            Ihre Sparkasse
+        """)), zone)
+        assertEquals(1, repo.state.value.transactions.count { it.plannedId != null })
+        compose.onNodeWithText("Главная").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Все операции"))
+        compose.onNodeWithText("Все операции").performClick()
+        compose.onNodeWithText("PAYONE GM").performClick()
+        compose.onNodeWithText("Привязать к запланированному платежу").performClick()
+        compose.onNodeWithText("внесено −200,00\u00a0€, осталось −320,00\u00a0€").assertExists()
+        compose.onNodeWithText("Жильё в отпуске").performClick()
+        compose.onNodeWithText("Уже внесено: −200,00\u00a0€ (1 операция)").assertExists()
+        compose.onNodeWithText("В плане останется −20,00\u00a0€").assertExists()
+        compose.onNodeWithText("Закрыть платёж полностью").performClick()
+        compose.onNodeWithText("Платёж закрыт полностью: 2 операции на −500,00\u00a0€, по плану −520,00\u00a0€.").assertExists()
+        val closed = repo.forecast(repo.state.value, today)
+        assertTrue(closed.days.none { day -> day.events.any { it.planned.id == "trip" } })
+        assertEquals(partly.reservedUntilIncomeCents - 32_000, closed.reservedUntilIncomeCents)
+
+        // Если отвязать закрывающую операцию, платёж снова ждёт остаток.
+        compose.onNodeWithText("Отвязать").performClick()
+        assertEquals(partly.reservedUntilIncomeCents, repo.forecast(repo.state.value, today).reservedUntilIncomeCents)
+        // А из карточки первой части остаток можно списать одной кнопкой.
+        compose.onNodeWithText("Назад").performClick()
+        compose.onNodeWithText("FEWO NORD").performClick()
+        compose.onNodeWithText("Остаток не нужен — закрыть платёж").performClick()
+        compose.onNodeWithText("Платёж закрыт этой операцией, по плану −520,00\u00a0€.").assertExists()
+        assertTrue(repo.forecast(repo.state.value, today).days.none { day -> day.events.any { it.planned.id == "trip" } })
     }
 
     @Test fun importFindsRecurringAndSurvivesRestart() {
