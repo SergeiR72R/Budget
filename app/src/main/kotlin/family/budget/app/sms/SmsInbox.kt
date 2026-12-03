@@ -11,6 +11,7 @@ import family.budget.app.data.SmsSummary
 import family.budget.app.notify.Notifier
 import family.budget.app.sync.SyncWorker
 import family.budget.core.Alerts
+import family.budget.core.Category
 import family.budget.core.SmsParser
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -56,7 +57,14 @@ object SmsInbox {
         if (notify && summary.newTransactions.isNotEmpty()) {
             val now = repository.state.value
             val status = Alerts.afterOperations(repository.forecast(old, today), repository.forecast(now, today), summary.newTransactions)
-            val limits = Alerts.limits(repository.progress(old, today), repository.progress(now, today), repository.period(now, today))
+            // Лимиты подстраиваются под остаток, поэтому после покупки могут сдвинуться все; уведомляем только
+            // о категориях самих новых операций.
+            val touched = summary.newTransactions.mapTo(HashSet()) { it.category ?: Category.OTHER }
+            val limits = Alerts.limits(
+                repository.progress(old, today).filter { it.category in touched },
+                repository.progress(now, today).filter { it.category in touched },
+                repository.period(now, today),
+            )
             Notifier.show(context, status + limits)
         }
         // Новое сразу отправляем второму телефону — даже если приложение сейчас закрыто.

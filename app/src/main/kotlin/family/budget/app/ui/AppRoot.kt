@@ -144,6 +144,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetLimit = repository::setLimit,
                 onFillLimits = { repository.fillLimits(today) },
                 onSetCategory = repository::setCategory,
+                spendableCents = remember(state, today) { repository.spendable(state, today) }.takeIf { it < Long.MAX_VALUE / 8 },
             )
             Tab.CALENDAR -> CalendarScreen(forecast, padding, balanceKnown = state.balanceDate != null)
             Tab.RECURRING -> RecurringScreen(

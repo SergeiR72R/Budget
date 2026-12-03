@@ -60,6 +60,8 @@ fun BudgetScreen(
     onSetLimit: (Category, Long) -> Unit,
     onFillLimits: () -> Unit,
     onSetCategory: (String, Category) -> Unit,
+    /** Сколько можно потратить до зарплаты сверх регулярных списаний; null — показывать нечего. */
+    spendableCents: Long? = null,
 ) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
     var category by rememberSaveable { mutableStateOf(Category.OTHER) }
@@ -127,11 +129,16 @@ fun BudgetScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AmountRow("Потрачено за период", spent, bold = true)
-                    if (limit > 0) AmountRow("Сумма лимитов", limit)
                     if (income > 0) AmountRow("Доходы за период", income)
-                    if (limit > income && income > 0) {
-                        Text("Лимиты больше доходов на ${Money.format(limit - income)} — план не сходится.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (spendableCents != null) AmountRow("Можно потратить до зарплаты", spendableCents, bold = true)
+                    val freeLeft = withLimit.sumOf { it.freeLeftCents }
+                    val note = when {
+                        limit == 0L -> null
+                        withLimit.any { it.reduced } -> "Лимиты подстроены под эту сумму: остатки по категориям уменьшены, чтобы не уйти в минус. Когда денег станет больше, лимиты вернутся к заданным."
+                        spendableCents != null && spendableCents > freeLeft -> "Лимиты в эту сумму укладываются, сверх них останется ${Money.format(spendableCents - freeLeft)}."
+                        else -> null
                     }
+                    if (note != null) Text(note, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -185,10 +192,12 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
             )
             val note = when {
                 p.status == LimitStatus.OVER -> "Перерасход ${Money.format(-p.remainingCents)}"
-                p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · при таком темпе выйдет ${Money.format(p.projectedCents)}"
+                // Свободные деньги кончились: лимит сжался до уже потраченного.
+                p.reduced && p.remainingCents <= 0 -> "Свободных денег до зарплаты нет — траты лучше отложить"
+                !p.reduced && p.status == LimitStatus.WARNING && p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · при таком темпе выйдет ${Money.format(p.projectedCents)}"
                 aheadCents > 0 -> "Осталось ${Money.format(p.remainingCents)} · впереди регулярные списания ${Money.format(aheadCents)}"
                 else -> "Осталось ${Money.format(p.remainingCents)} · ${Money.format(p.perDayLeftCents)} в день"
-            }
+            } + if (p.reduced) " · по плану ${Money.format(p.plannedLimitCents)}" else ""
             Text(note, style = MaterialTheme.typography.bodySmall, color = color)
         } else {
             Text("Лимит не задан — нажмите, чтобы задать", style = MaterialTheme.typography.bodySmall, color = color)

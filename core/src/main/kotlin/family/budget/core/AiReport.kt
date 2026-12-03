@@ -26,8 +26,9 @@ object AiReport {
         else append("Можно тратить в день до зарплаты: ${eur(forecast.dailyAllowanceCents)}\n")
         append("Категории (потрачено / лимит / из лимита регулярные списания):\n")
         for (p in progress.sortedByDescending { it.spentCents }) {
-            if (p.spentCents == 0L && p.limitCents == 0L) continue
-            val limit = if (p.limitCents > 0) eur(p.limitCents) else "нет"
+            if (p.spentCents == 0L && p.plannedLimitCents == 0L) continue
+            // Лимит — тот, что задан в настройках: подгонка под остаток видна по строке о свободных деньгах.
+            val limit = if (p.plannedLimitCents > 0) eur(p.plannedLimitCents) else "нет"
             append("- ${p.category.title}: ${eur(p.spentCents)} / $limit / ${eur(plannedByCategory[p.category] ?: 0)}\n")
         }
         append("Дай 5–7 коротких конкретных советов на русском: где перерасход или опасный темп, что именно урезать и на сколько, ")

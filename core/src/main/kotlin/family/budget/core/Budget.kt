@@ -31,6 +31,8 @@ data class LimitProgress(
     val fixedCents: Long = 0,
     /** Траты, не привязанные к регулярным платежам. */
     val irregularCents: Long = spentCents,
+    /** Лимит, заданный в настройках, — до подгонки под свободные деньги (см. [Budget.fit]). */
+    val plannedLimitCents: Long = limitCents,
 ) {
     val remainingCents: Long get() = limitCents - spentCents
     /** Часть лимита сверх регулярных списаний — то, чем можно распоряжаться. */
@@ -41,13 +43,39 @@ data class LimitProgress(
             spentCents > limitCents -> LimitStatus.OVER
             // Аренда, списанная в первый день, — не повод для тревоги: порог 80 % считаем по свободной части лимита.
             flexibleLimitCents <= 0 -> LimitStatus.OK
-            irregularCents * 100 >= flexibleLimitCents * Budget.WARNING_PERCENT || projectedCents > limitCents -> LimitStatus.WARNING
+            irregularCents * 100 >= flexibleLimitCents * Budget.WARNING_PERCENT -> LimitStatus.WARNING
+            // По темпу предупреждаем, только когда потрачена уже заметная часть: одна заправка в начале месяца — не тревога.
+            // Подогнанный под деньги лимит по определению по карману — темп сравниваем только с заданным.
+            !reduced && projectedCents > limitCents && irregularCents * 100 >= flexibleLimitCents * Budget.PACE_PERCENT -> LimitStatus.WARNING
             else -> LimitStatus.OK
         }
+
+    /** Лимит уменьшен относительно заданного, потому что свободных денег меньше, чем запланировано потратить. */
+    val reduced: Boolean get() = limitCents < plannedLimitCents
+
+    /** Сколько ещё можно потратить по лимиту на свободные траты — без регулярных списаний, которые впереди. */
+    val freeLeftCents: Long get() = if (limitCents > 0) (flexibleLimitCents - irregularCents).coerceAtLeast(0) else 0
 }
 
 object Budget {
     const val WARNING_PERCENT = 80L
+    const val PACE_PERCENT = 50L
+
+    /**
+     * Подгонка лимитов под реальные деньги. [availableCents] — сколько можно потратить до зарплаты сверх
+     * регулярных списаний и подушки. Если по лимитам собирались потратить больше, остатки всех категорий
+     * уменьшаются в одной пропорции — так сумма «осталось» никогда не превышает того, что есть на самом деле.
+     * Уже потраченное и регулярные списания не трогаем; когда денег хватает, лимиты остаются как заданы.
+     */
+    fun fit(progress: List<LimitProgress>, availableCents: Long): List<LimitProgress> {
+        val wish = progress.sumOf { it.freeLeftCents }
+        val available = availableCents.coerceAtLeast(0)
+        if (wish <= available) return progress
+        return progress.map { p ->
+            val left = p.freeLeftCents * available / wish / 100 * 100
+            if (p.freeLeftCents == 0L) p else p.copy(limitCents = p.limitCents - (p.freeLeftCents - left))
+        }
+    }
 
     /**
      * Расход по категориям за период. Возвраты уменьшают расход своей категории.

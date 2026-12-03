@@ -246,3 +246,60 @@ class FixedLimitsTest {
         assertEquals(LimitStatus.OVER, over.status)
     }
 }
+
+class FitLimitsTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val period = BudgetPeriod(d("2026-11-25"), d("2026-12-25"))
+    private val today = d("2026-12-03")
+    private fun spend(id: String, cents: Long, category: Category, plannedId: String? = null) =
+        Transaction(id, d("2026-12-01"), -cents, id, category = category, confidence = 1.0, plannedId = plannedId)
+
+    private val limits = mapOf(Category.HOUSING to 100_000L, Category.GROCERIES to 60_000L, Category.LEISURE to 20_000L, Category.ONLINE to 10_000L)
+    private val txs = listOf(
+        spend("rent", 90_000, Category.HOUSING, plannedId = "rent"),
+        spend("food", 20_000, Category.GROCERIES),
+        spend("cafe", 5_000, Category.LEISURE),
+        spend("shop", 14_000, Category.ONLINE),
+    )
+    private val progress = Budget.progress(limits, txs, period, today, fixed = mapOf(Category.HOUSING to 90_000L))
+
+    @Test fun limitsStayWhenThereIsEnoughMoney() {
+        // Осталось по лимитам: жильё 100, продукты 400, досуг 150 — всего 650 €.
+        assertEquals(progress, Budget.fit(progress, 65_000))
+        assertEquals(progress, Budget.fit(progress, 300_000))
+    }
+
+    @Test fun remainingPartsShrinkInTheSameProportion() {
+        // Свободно только 325 € — ровно половина от того, что собирались потратить.
+        val fitted = Budget.fit(progress, 32_500).associateBy { it.category }
+        assertEquals(40_000, fitted.getValue(Category.GROCERIES).limitCents)
+        assertEquals(20_000, fitted.getValue(Category.GROCERIES).remainingCents)
+        assertEquals(12_500, fitted.getValue(Category.LEISURE).limitCents)
+        // Регулярная часть не трогается: аренда остаётся в лимите целиком.
+        assertEquals(95_000, fitted.getValue(Category.HOUSING).limitCents)
+        // Перерасход остаётся перерасходом — лимит не подтягивается к потраченному.
+        assertEquals(10_000, fitted.getValue(Category.ONLINE).limitCents)
+        assertEquals(LimitStatus.OVER, fitted.getValue(Category.ONLINE).status)
+        // Сумма «осталось» не превышает свободных денег, а заданные лимиты помнятся.
+        assertEquals(32_500, fitted.values.sumOf { it.remainingCents.coerceAtLeast(0) })
+        assertEquals(60_000, fitted.getValue(Category.GROCERIES).plannedLimitCents)
+        assertTrue(fitted.getValue(Category.GROCERIES).reduced)
+        assertTrue(!fitted.getValue(Category.ONLINE).reduced)
+    }
+
+    @Test fun nothingIsLeftWhenThereIsNoFreeMoney() {
+        val fitted = Budget.fit(progress, -5_000).associateBy { it.category }
+        assertEquals(20_000, fitted.getValue(Category.GROCERIES).limitCents)
+        assertEquals(0, fitted.getValue(Category.GROCERIES).remainingCents)
+        assertEquals(90_000, fitted.getValue(Category.HOUSING).limitCents)
+    }
+
+    @Test fun earlyBigPurchaseIsNotAnAlarm() {
+        // Одна заправка на 40 € из 280 €: по темпу вышло бы больше лимита, но потрачено ещё мало.
+        val car = Budget.progress(mapOf(Category.CAR to 28_000L), listOf(spend("fuel", 10_000, Category.CAR)), period, today).single()
+        assertTrue(car.projectedCents > car.limitCents)
+        assertEquals(LimitStatus.OK, car.status)
+        val half = Budget.progress(mapOf(Category.CAR to 28_000L), listOf(spend("fuel", 15_000, Category.CAR)), period, today).single()
+        assertEquals(LimitStatus.WARNING, half.status)
+    }
+}

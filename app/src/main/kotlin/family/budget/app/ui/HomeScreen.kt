@@ -1,6 +1,11 @@
 package family.budget.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -170,12 +175,16 @@ fun HomeScreen(
             }
             item {
                 Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
-                BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(140.dp).padding(top = 8.dp))
+                BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp))
                 val low = forecast.days.take(45).minBy { it.balanceCents }
                 Text(
                     "Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (low.balanceCents < forecast.bufferCents) danger else MaterialTheme.colorScheme.outline,
+                    color = when {
+                        low.balanceCents < forecast.bufferCents -> danger
+                        low.balanceCents < warningZoneCents(forecast, 45) -> Amber
+                        else -> MaterialTheme.colorScheme.outline
+                    },
                 )
             }
         }
@@ -239,31 +248,55 @@ private const val UPCOMING = 6
 private const val TIGHT_DAILY_CENTS = 1_000L
 private val Amber = Color(0xFFB26A00)
 
-/** Линия остатка по дням; пунктир — подушка, ниже неё линия красная. */
+/** Ниже подушки — красная зона; полоса над ней (десятая часть от пика остатка, минимум 50 €) — жёлтая. */
+fun warningZoneCents(forecast: Forecast, days: Int): Long =
+    forecast.bufferCents + maxOf(forecast.days.take(days).maxOfOrNull { it.balanceCents }?.div(10) ?: 0, 5_000)
+
+/**
+ * Линия остатка по дням. Пунктир — подушка, ниже которой опускаться нельзя: под ней линия красная,
+ * в полосе чуть выше — жёлтая, остальное — зелёное.
+ */
 @Composable
 fun BalanceChart(forecast: Forecast, days: Int, modifier: Modifier = Modifier) {
     val points = forecast.days.take(days)
     val ok = MaterialTheme.colorScheme.primary
     val danger = MaterialTheme.colorScheme.error
-    val grid = MaterialTheme.colorScheme.outlineVariant
+    val warn = if (isSystemInDarkTheme()) Color(0xFFE6A23C) else Amber
+    val measurer = rememberTextMeasurer()
+    val label = MaterialTheme.typography.labelSmall.copy(color = danger)
+    val warningCents = warningZoneCents(forecast, days)
     Canvas(modifier) {
         if (points.size < 2) return@Canvas
-        val max = maxOf(points.maxOf { it.balanceCents }, forecast.bufferCents).toFloat()
+        val max = maxOf(points.maxOf { it.balanceCents }, warningCents).toFloat()
         val min = minOf(points.minOf { it.balanceCents }, 0L).toFloat()
         val span = (max - min).coerceAtLeast(1f)
+        // Небольшие поля, чтобы линия не обрезалась у краёв.
+        val top = 6f
+        val height = size.height - 2 * top
         fun x(i: Int) = size.width * i / (points.size - 1)
-        fun y(v: Long) = size.height * (1 - (v - min) / span)
+        fun y(v: Long) = top + height * (1 - (v - min) / span)
         val bufferY = y(forecast.bufferCents)
-        drawLine(grid, Offset(0f, bufferY), Offset(size.width, bufferY), strokeWidth = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)))
+        val warnY = y(warningCents)
+
+        // Зоны фоном: красная под подушкой, жёлтая сразу над ней.
+        drawRect(danger.copy(alpha = 0.16f), Offset(0f, bufferY), Size(size.width, size.height - bufferY))
+        drawRect(warn.copy(alpha = 0.16f), Offset(0f, warnY), Size(size.width, bufferY - warnY))
+        drawLine(danger, Offset(0f, bufferY), Offset(size.width, bufferY), strokeWidth = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+        val text = measurer.measure("Подушка ${Money.format(forecast.bufferCents)}", label)
+        drawText(text, topLeft = Offset(size.width - text.size.width - 4f, (bufferY - text.size.height - 2f).coerceAtLeast(0f)))
+
         // Остаток меняется скачком в день операции, поэтому рисуем ступеньками.
-        for (i in 1 until points.size) {
-            val color = if (points[i - 1].balanceCents < forecast.bufferCents) danger else ok
-            val path = Path().apply {
-                moveTo(x(i - 1), y(points[i - 1].balanceCents))
+        val path = Path().apply {
+            moveTo(x(0), y(points[0].balanceCents))
+            for (i in 1 until points.size) {
                 lineTo(x(i), y(points[i - 1].balanceCents))
                 lineTo(x(i), y(points[i].balanceCents))
             }
-            drawPath(path, color, style = Stroke(width = 5f))
         }
+        val stroke = Stroke(width = 5f)
+        // Одна и та же линия красится по высоте: каждая зона вырезает свою часть.
+        clipRect(top = 0f, bottom = warnY) { drawPath(path, ok, style = stroke) }
+        clipRect(top = warnY, bottom = bufferY) { drawPath(path, warn, style = stroke) }
+        clipRect(top = bufferY, bottom = size.height) { drawPath(path, danger, style = stroke) }
     }
 }

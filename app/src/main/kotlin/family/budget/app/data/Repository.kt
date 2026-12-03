@@ -85,9 +85,28 @@ class Repository(
         update { it.copy(balanceCents = cents, balanceDate = today, balanceMillis = nowMillis) }
     fun period(state: AppState, today: LocalDate): BudgetPeriod = Budget.period(state.planned, today)
 
+    /**
+     * Положение дел по лимитам. Лимиты сами подстраиваются под деньги: если до зарплаты свободно меньше,
+     * чем осталось по лимитам, остатки категорий пропорционально уменьшаются.
+     */
     fun progress(state: AppState, today: LocalDate): List<LimitProgress> {
         val period = period(state, today)
-        return Budget.progress(state.limits, state.transactions, period, today, Budget.plannedByCategory(state.planned, period))
+        val planned = Budget.plannedByCategory(state.planned, period)
+        val progress = Budget.progress(state.limits, state.transactions, period, today, planned)
+        return Budget.fit(progress, spendable(state, today, progress)).sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
+    }
+
+    /**
+     * Сколько можно потратить до зарплаты сверх регулярных списаний. Если остаток известен — по прогнозу счёта
+     * (то же число, что на главном экране); если нет — доход периода минус регулярные списания и уже потраченное.
+     */
+    fun spendable(state: AppState, today: LocalDate, progress: List<LimitProgress>? = null): Long {
+        if (state.balanceDate != null) return forecast(state, today).allowanceUntilIncomeCents
+        val period = period(state, today)
+        val income = Budget.plannedIncome(state.planned, period)
+        if (income <= 0) return Long.MAX_VALUE / 4
+        val spent = (progress ?: Budget.progress(state.limits, state.transactions, period, today)).sumOf { it.irregularCents }
+        return (income - Budget.plannedByCategory(state.planned, period).values.sum() - spent).coerceAtLeast(0)
     }
 
     /** Лимит категории на бюджетный период; 0 убирает лимит. */
