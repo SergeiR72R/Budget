@@ -312,10 +312,10 @@ private fun PlannedEditor(item: Planned, isNew: Boolean, today: LocalDate, paddi
         if (!income) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { afterIncome = !afterIncome }) {
                 Checkbox(afterIncome, { afterIncome = it })
-                Text("Плачу сам после зарплаты")
+                Text("Плачу сам с зарплаты")
             }
             if (afterIncome) Text(
-                "Если зарплата из-за выходных или праздников придёт позже этой даты, прогноз поставит платёж на день зарплаты, а не раньше.",
+                "Прогноз ставит этот платёж на день зарплаты — каждый месяц, даже если она сдвинется из-за выходных, — и ждёт его, пока он не оплачен.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
             )
         }

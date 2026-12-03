@@ -67,6 +67,8 @@ object ForecastEngine {
     const val GRACE_DAYS = 6L
     /** Зарплата «того же месяца» для платежа после зарплаты — ближайшая в пределах стольких дней. */
     const val AFTER_INCOME_WINDOW_DAYS = 10L
+    /** Сколько дней ждём неоплаченный платёж «в день зарплаты»: почти до следующего. */
+    const val AFTER_INCOME_GRACE_DAYS = 20L
 
     /**
      * @param settled идентификаторы уже состоявшихся операций в виде "plannedId@номинальная-дата", см. [key]
@@ -97,7 +99,9 @@ object ForecastEngine {
             val nominalByActual = if (shift == DayShift.NONE) emptyMap() else {
                 effective.schedule.copy(shift = DayShift.NONE).occurrences(today.minusDays(GRACE_DAYS + 10), end).associateBy { BankDays.shift(it, shift) }
             }
-            for (date in effective.occurrences(today.minusDays(GRACE_DAYS), end)) {
+            // Платёж «в день зарплаты» обязателен: ждём его, пока не оплачен, а не списываем со счетов через неделю.
+            val grace = if (p.afterIncome == true && !p.isIncome) AFTER_INCOME_GRACE_DAYS else GRACE_DAYS
+            for (date in effective.occurrences(today.minusDays(grace), end)) {
                 val nominal = nominalByActual[date] ?: date
                 if (key(p.id, date) in settled || key(p.id, nominal) in settled) continue
                 val paid = (partPaid[key(p.id, nominal)] ?: 0) + if (nominal != date) partPaid[key(p.id, date)] ?: 0 else 0
@@ -112,13 +116,18 @@ object ForecastEngine {
                 pending += Pending(p, date, actual, overdue, paid)
             }
         }
-        // Платёж, который делают сами после зарплаты, не может случиться раньше неё: если зарплата этого месяца
-        // ещё не пришла и ожидается позже даты платежа, платёж переезжает на день её прихода.
-        val incomes = pending.filter { it.planned.id == mainIncome?.id }
+        // Платёж, который делают сами с зарплаты (аренда), стоит в прогнозе в день зарплаты своего месяца:
+        // пока она не пришла — вместе с ней, когда бы её ни ждали; когда пришла, а платёж ещё не сделан — сегодня.
+        val incomes = pending.filter { it.planned.id == mainIncome?.id }.associateBy { it.date }
+        val paydays = mainIncome?.let { main ->
+            val shifted = if (main.schedule.shift == DayShift.NONE) main.copy(schedule = main.schedule.copy(shift = DayShift.NEXT_BUSINESS_DAY)) else main
+            shifted.occurrences(today.minusDays(AFTER_INCOME_GRACE_DAYS + AFTER_INCOME_WINDOW_DAYS), end)
+        }.orEmpty()
         for (e in pending) {
             if (e.planned.afterIncome != true || e.planned.isIncome) continue
-            val income = incomes.minByOrNull { kotlin.math.abs(ChronoUnit.DAYS.between(it.date, e.date)) } ?: continue
-            if (kotlin.math.abs(ChronoUnit.DAYS.between(income.date, e.date)) <= AFTER_INCOME_WINDOW_DAYS && income.actual > e.actual) e.actual = income.actual
+            val payday = paydays.minByOrNull { kotlin.math.abs(ChronoUnit.DAYS.between(it, e.date)) } ?: continue
+            if (kotlin.math.abs(ChronoUnit.DAYS.between(payday, e.date)) > AFTER_INCOME_WINDOW_DAYS) continue
+            e.actual = incomes[payday]?.actual ?: today
         }
         val byDate = HashMap<LocalDate, MutableList<ForecastEvent>>()
         for (e in pending) {

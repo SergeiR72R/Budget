@@ -27,7 +27,8 @@ object Matcher {
     /**
      * Какому плановому платежу соответствует операция. Сумма: ±3 % (минимум 50 центов) для постоянных,
      * от −60 % до +150 % для плавающих. Поступление от того же плательщика узнаём при отклонении до 25 %:
-     * зарплата меняется из-за премий и больничных, и неузнанная зарплата ожидалась бы в прогнозе второй раз. Дата: ближайшее несостоявшееся повторение в окне ±6 дней.
+     * зарплата меняется из-за премий и больничных, и неузнанная зарплата ожидалась бы в прогнозе второй раз.
+     * Платёж, который делают вручную с зарплаты, узнаём при отклонении до 10 %: сумму перевода иногда меняют. Дата: ближайшее несостоявшееся повторение в окне ±6 дней.
      */
     fun matchPlanned(tx: Transaction, planned: List<Planned>, settled: Set<String> = emptySet()): PlannedMatch? {
         val date = tx.purchaseDate ?: tx.date
@@ -38,7 +39,7 @@ object Matcher {
                 val expected = abs(p.amountCents)
                 val actual = abs(tx.amountCents)
                 if (p.variableAmount) actual * 10 in expected * 4..expected * 25
-                else abs(actual - expected) <= maxOf(expected * (if (p.isIncome && samePayee(tx.payee, p.matchPayee)) 25 else 3) / 100, 50)
+                else abs(actual - expected) <= maxOf(expected * (if (!samePayee(tx.payee, p.matchPayee)) 3 else if (p.isIncome) 25 else if (p.afterIncome == true) 10 else 3) / 100, 50)
             }
             .flatMap { p ->
                 // Сдвиг на банковский день здесь не нужен: ищем по номинальным датам с запасом.

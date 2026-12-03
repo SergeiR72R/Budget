@@ -515,7 +515,7 @@ class AfterIncomeTest {
     private val salary = Planned("salary", "Зарплата", 360_000, Schedule(Period.MONTHLY, d("2026-11-25"), DayShift.NEXT_BUSINESS_DAY), Category.INCOME, matchPayee = "Muster GmbH")
     private val rent = Planned("rent", "Аренда", -90_000, Schedule(Period.MONTHLY, d("2026-11-27")), Category.HOUSING, matchPayee = "Max Vermieter")
 
-    @Test fun rentPaidByHandNeverComesBeforeDelayedSalary() {
+    @Test fun rentPaidByHandAlwaysStandsOnPayday() {
         // Декабрь 2026: 25–26 праздники, 27-е — воскресенье. Зарплату прогноз ждёт 28-го, аренда по плану 27-го.
         val today = d("2026-12-03")
         val november = setOf("rent@2026-11-27")
@@ -523,18 +523,38 @@ class AfterIncomeTest {
         assertEquals(d("2026-12-27"), naive.days.first { day -> day.events.any { it.planned.id == "rent" } }.date)
         assertEquals(d("2026-12-27"), naive.firstBelowBuffer?.date)
 
-        val smart = ForecastEngine.run(today, 100_000, listOf(salary, rent.copy(afterIncome = true)), settled = november, bufferCents = 15_000)
-        val day = smart.days.first { day -> day.events.any { it.planned.id == "rent" } }
-        assertEquals(d("2026-12-28"), day.date)
-        assertEquals(setOf("rent", "salary"), day.events.map { it.planned.id }.toSet())
-        // Ложного провала перед зарплатой больше нет, свободных денег до зарплаты больше ровно на аренду.
+        val mine = rent.copy(afterIncome = true)
+        val smart = ForecastEngine.run(today, 100_000, listOf(salary, mine), settled = november, bufferCents = 15_000)
+        fun rentDays(f: Forecast) = f.days.filter { day -> day.events.any { it.planned.id == "rent" } }
+        // Каждый месяц аренда стоит в день зарплаты: 28 декабря (сдвиг из-за праздников), 25 января, 25 февраля.
+        assertEquals(listOf(d("2026-12-28"), d("2027-01-25"), d("2027-02-25")), rentDays(smart).map { it.date })
+        assertTrue(rentDays(smart).all { day -> day.events.map { it.planned.id }.toSet() == setOf("rent", "salary") })
+        // В день зарплаты счёт вырастает на зарплату минус аренда.
+        val payday = smart.days.indexOfFirst { it.date == d("2026-12-28") }
+        assertEquals(360_000L - 90_000, smart.days[payday].balanceCents - smart.days[payday - 1].balanceCents)
+        // Ложного провала перед зарплатой нет; до зарплаты аренда деньги не занимает, после — учтена.
         assertNull(smart.firstBelowBuffer)
         assertEquals(naive.reservedUntilIncomeCents - 90_000, smart.reservedUntilIncomeCents)
-        // В обычный месяц (зарплата 25-го, аренда 27-го) ничего не меняется.
-        assertEquals(d("2027-01-27"), smart.days.first { it.date > d("2026-12-28") && it.events.any { e -> e.planned.id == "rent" } }.date)
-        // Зарплата уже пришла — аренда остаётся на своей дате.
-        val paid = ForecastEngine.run(d("2026-12-24"), 400_000, listOf(salary, rent.copy(afterIncome = true)), settled = setOf("salary@2026-12-25"))
-        assertEquals(d("2026-12-27"), paid.days.first { it.events.any { e -> e.planned.id == "rent" } }.date)
+        assertEquals(naive.days.last().balanceCents, smart.days.last().balanceCents)
+
+        // Зарплата уже пришла, аренда ещё не переведена — она ожидается сегодня и занимает деньги.
+        val paid = ForecastEngine.run(d("2026-12-24"), 400_000, listOf(salary, mine), settled = november + "salary@2026-12-25")
+        assertEquals(d("2026-12-24"), rentDays(paid).first().date)
+        // Обязательный платёж не пропадает из прогноза через неделю: 10 января он всё ещё ожидается…
+        val late = ForecastEngine.run(d("2027-01-10"), 400_000, listOf(salary, mine), settled = november + "salary@2026-12-25")
+        assertEquals(d("2027-01-10"), rentDays(late).first().date)
+        assertEquals(2, rentDays(late).count { it.date <= d("2027-01-25") })
+        // …а обычное списание без отметки через неделю считается отменённым.
+        val dropped = ForecastEngine.run(d("2027-01-10"), 400_000, listOf(salary, rent), settled = november + "salary@2026-12-25")
+        assertEquals(d("2027-01-27"), rentDays(dropped).first().date)
+        // Оплатили — ушла из прогноза до следующего месяца.
+        val done = ForecastEngine.run(d("2027-01-10"), 400_000, listOf(salary, mine), settled = november + "salary@2026-12-25" + "rent@2026-12-27")
+        assertEquals(d("2027-01-25"), rentDays(done).first().date)
+
+        // Перевели на 4 % меньше обычного — это всё равно аренда.
+        val less = Transaction("r", d("2026-10-30"), -86_300, "Max Vermieter", type = TxType.TRANSFER, source = TxSource.CSV)
+        assertEquals("rent@2026-10-27", Ledger.add(emptyList(), listOf(less), listOf(salary, mine)).transactions.single().settledKey)
+        assertNull(Ledger.add(emptyList(), listOf(less), listOf(salary, rent)).transactions.single().settledKey)
     }
 
     @Test fun manualTransferAfterSalaryIsRecognisedFromHistory() {
