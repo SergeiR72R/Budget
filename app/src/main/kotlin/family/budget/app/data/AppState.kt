@@ -17,6 +17,10 @@ data class AppState(
     val bufferCents: Long = 15_000,
     val balanceCents: Long = 0,
     val balanceDate: LocalDate? = null,
+    /** Когда остаток был введён или получен из SMS: более старое сообщение его не перезапишет. */
+    val balanceMillis: Long = 0,
+    /** Время последнего разобранного SMS банка; 0 — сообщений ещё не было. */
+    val lastSmsMillis: Long = 0,
     /** Регулярные платежи, найденные в выписке и ждущие подтверждения. */
     val suggestions: List<Planned> = emptyList(),
     val dismissedSuggestions: Set<String> = emptySet(),

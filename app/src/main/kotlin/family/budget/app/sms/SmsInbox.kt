@@ -1,0 +1,55 @@
+package family.budget.app.sms
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.Telephony
+import androidx.core.content.ContextCompat
+import family.budget.app.BudgetApp
+import family.budget.app.data.BankSms
+import family.budget.app.data.SmsSummary
+import family.budget.app.notify.Notifier
+import family.budget.core.Alerts
+import family.budget.core.SmsParser
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
+
+/** Чтение сообщений банка из входящих. Остальные SMS приложение не разбирает и нигде не хранит. */
+object SmsInbox {
+    /** При каждом открытии приложения дочитываем недавние сообщения — на случай, если уведомление о новом SMS не дошло. */
+    const val RECENT_DAYS = 45L
+    const val HISTORY_DAYS = 400L
+
+    fun hasPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    fun read(context: Context, days: Long): List<BankSms> {
+        if (!hasPermission(context)) return emptyList()
+        val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days)
+        val columns = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
+        val out = ArrayList<BankSms>()
+        runCatching {
+            context.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, columns, "${Telephony.Sms.DATE} >= ?", arrayOf(since.toString()), "${Telephony.Sms.DATE} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val body = c.getString(1) ?: continue
+                    val sender = c.getString(0)
+                    if (SmsParser.looksLikeBankSms(sender, body)) out += BankSms(body, c.getLong(2), sender)
+                }
+            }
+        }
+        return out
+    }
+
+    /** Разобрать сообщения и, если это новое SMS, показать уведомление с пересчитанным лимитом. */
+    fun handle(context: Context, messages: List<BankSms>, notify: Boolean): SmsSummary {
+        val repository = (context.applicationContext as BudgetApp).repository
+        val today = LocalDate.now()
+        val before = repository.forecast(repository.state.value, today)
+        val summary = repository.importSms(messages)
+        if (notify && summary.newTransactions.isNotEmpty()) {
+            val after = repository.forecast(repository.state.value, today)
+            Notifier.show(context, Alerts.afterOperations(before, after, summary.newTransactions))
+        }
+        return summary
+    }
+}

@@ -1,5 +1,7 @@
 package family.budget.app
 
+import android.Manifest
+import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -9,9 +11,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import family.budget.app.data.AppState
+import family.budget.app.data.BankSms
 import family.budget.app.data.Json
 import family.budget.app.data.Repository
 import family.budget.app.ui.AppRoot
@@ -27,10 +31,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -109,6 +116,88 @@ class ScreensTest {
         assertEquals(200_000, repo.state.value.balanceCents)
     }
 
+    private val zone = ZoneId.of("Europe/Berlin")
+    private fun sms(time: String, text: String) =
+        BankSms(text.trimIndent(), LocalDateTime.parse(time).atZone(zone).toInstant().toEpochMilli(), "Sparkasse")
+
+    private val power = Planned("power", "Электричество", -6_900, Schedule(Period.MONTHLY, d("2026-11-05")), Category.HOUSING, matchPayee = "Stadtwerke Musterstadt")
+    private val messages = listOf(
+        sms("2026-12-02T18:30:00", """
+            Umsatzwecker:
+            REWE SAGT.: -23,45 EUR
+            Neuer Saldo zu Konto *1234: 1.795,55 EUR
+            Ihre Sparkasse
+        """),
+        // Два списания в одном сообщении; остаток относится к последнему.
+        sms("2026-12-03T08:45:00", """
+            Umsatzwecker:
+            DM DROGER.: -7,95 EUR
+            Stadtwerk.: -69,00 EUR
+            Neuer Saldo zu Konto *1234: 1.718,60 EUR
+            Ihre Sparkasse
+        """),
+    )
+
+    @Test fun smsUpdatesBalanceAndJournal() {
+        val repo = repository(AppState(planned = listOf(power, monthly("salary", "Зарплата", 3600, "2026-11-25", Category.INCOME)), balanceCents = 100_000, balanceDate = d("2026-12-01")))
+        assertEquals(6_900, repo.forecast(repo.state.value, today).reservedUntilIncomeCents)
+
+        val first = repo.importSms(messages + BankSms("Ihr Paket ist da: -5,00 EUR", 0, "DHL"), zone)
+        assertEquals(2, first.messages) // чужое SMS не разбирается
+        assertEquals(3, first.added)
+        val state = repo.state.value
+        assertEquals(171_860, state.balanceCents)
+        assertEquals(today, state.balanceDate)
+        assertEquals(Category.GROCERIES, state.transactions.single { it.payee == "REWE SAGT" }.category)
+        // Списание за электричество уже прошло — второй раз прогноз его не вычитает.
+        assertEquals("power", state.transactions.single { it.amountCents == -6_900L }.plannedId)
+        assertEquals(0, repo.forecast(state, today).reservedUntilIncomeCents)
+
+        // Те же сообщения из истории ничего не меняют.
+        val again = repo.importSms(messages, zone)
+        assertEquals(0, again.added)
+        assertEquals(3, again.skipped)
+        assertTrue(again.newTransactions.isEmpty())
+        assertEquals(state, repo.state.value)
+
+        // Остаток, введённый вручную позже, старое сообщение не перезаписывает.
+        repo.setBalance(150_000, today, nowMillis = messages.last().timeMillis + 60_000)
+        repo.importSms(messages, zone)
+        assertEquals(150_000, repo.state.value.balanceCents)
+
+        // Выписка за те же дни склеивается с SMS, а не удваивает операции.
+        val statement = buildString {
+            append(csvHeader)
+            append(csvRow("03.12.26", "FOLGELASTSCHRIFT", "Abschlag Strom", "Stadtwerke Musterstadt GmbH", "-69,00"))
+            append(csvRow("03.12.26", "KARTENZAHLUNG", "2026-12-02T17:12 Debitk.1 2028-12", "REWE SAGT DANKE 4711//Musterstadt/DE", "-23,45"))
+        }
+        val csv = repo.importCsv(statement)
+        assertEquals(2, csv.merged)
+        assertEquals(3, repo.state.value.transactions.size)
+        assertEquals(3, Repository(File(tmp.root, "state.json"), today).state.value.transactions.size)
+    }
+
+    @Test fun smsScreens() {
+        shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.READ_SMS)
+        val repo = repository(AppState(planned = plan, balanceCents = 175_000, balanceDate = d("2026-12-01"), manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
+        repo.importSms(messages, zone)
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNodeWithText("1\u00a0718,60\u00a0€").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Последние операции"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("REWE SAGT"))
+        shoot("09-recent")
+        compose.onNodeWithText("Настройки").performClick()
+        compose.onNodeWithText("Загрузить SMS за год").assertExists()
+        shoot("10-settings-sms")
+    }
+
+    @Test fun smsPermissionIsAskedFirst() {
+        val repo = repository()
+        compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.SETTINGS) } }
+        compose.onNodeWithText("Разрешить чтение SMS").assertExists()
+        shoot("11-settings-no-sms")
+    }
+
     @Test fun tightMonthShowsShortfall() {
         val repo = repository(AppState(planned = plan, balanceCents = 30_000, balanceDate = today, manualSettled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")))
         compose.setContent { BudgetTheme { AppRoot(repo, today) } }
@@ -116,10 +205,13 @@ class ScreensTest {
         shoot("07-shortfall")
     }
 
+    private val csvHeader = "\"Auftragskonto\";\"Buchungstag\";\"Valutadatum\";\"Buchungstext\";\"Verwendungszweck\";\"Glaeubiger ID\";\"Mandatsreferenz\";\"Kundenreferenz (End-to-End)\";\"Sammlerreferenz\";\"Lastschrift Ursprungsbetrag\";\"Auslagenersatz Ruecklastschrift\";\"Beguenstigter/Zahlungspflichtiger\";\"Kontonummer/IBAN\";\"BIC (SWIFT-Code)\";\"Betrag\";\"Waehrung\";\"Info\"\n"
+    private fun csvRow(date: String, type: String, purpose: String, payee: String, amount: String) =
+        "\"DE00\";\"$date\";\"$date\";\"$type\";\"$purpose\";\"\";\"\";\"\";\"\";\"\";\"\";\"$payee\";\"DE99\";\"BIC\";\"$amount\";\"EUR\";\"Umsatz gebucht\"\n"
+
     private val csv = buildString {
-        append("\"Auftragskonto\";\"Buchungstag\";\"Valutadatum\";\"Buchungstext\";\"Verwendungszweck\";\"Glaeubiger ID\";\"Mandatsreferenz\";\"Kundenreferenz (End-to-End)\";\"Sammlerreferenz\";\"Lastschrift Ursprungsbetrag\";\"Auslagenersatz Ruecklastschrift\";\"Beguenstigter/Zahlungspflichtiger\";\"Kontonummer/IBAN\";\"BIC (SWIFT-Code)\";\"Betrag\";\"Waehrung\";\"Info\"\n")
-        fun row(date: String, type: String, purpose: String, payee: String, amount: String) =
-            append("\"DE00\";\"$date\";\"$date\";\"$type\";\"$purpose\";\"\";\"\";\"\";\"\";\"\";\"\";\"$payee\";\"DE99\";\"BIC\";\"$amount\";\"EUR\";\"Umsatz gebucht\"\n")
+        append(csvHeader)
+        fun row(date: String, type: String, purpose: String, payee: String, amount: String) = append(csvRow(date, type, purpose, payee, amount))
         for ((i, m) in listOf("08", "09", "10", "11").withIndex()) {
             row("25.$m.26", "LOHN  GEHALT", "Lohn/Gehalt $m.2026", "Muster GmbH", "3.600,00")
             row("28.$m.26", "ONLINE-UEBERWEISUNG", "Miete", "Max Vermieter", "-900,00")

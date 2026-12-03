@@ -55,7 +55,7 @@ fun HomeScreen(
             title = "Остаток на счёте",
             initialCents = state.balanceCents.takeIf { state.balanceDate != null },
             padding = padding,
-            hint = "Сейчас вводится вручную; после подключения SMS будет обновляться сам",
+            hint = "Обновляется сам по SMS банка; вручную нужен, пока SMS не подключены",
             onDismiss = { editBalance = false },
             onConfirm = { onSetBalance(it); editBalance = false },
         )
@@ -154,8 +154,30 @@ fun HomeScreen(
             }
             HorizontalDivider()
         }
+        if (state.transactions.isNotEmpty()) {
+            item { Text("Последние операции", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
+            items(state.transactions.take(RECENT_OPERATIONS), key = { it.id }) { tx ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tx.payee.ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        val category = tx.category?.title ?: "категория не определена"
+                        Text("${tx.date.relative(today)} · $category", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Text(
+                        Money.format(tx.amountCents, withSign = true),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = if (tx.isExpense) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                    )
+                }
+                HorizontalDivider()
+            }
+        }
+        item { Text("", Modifier.padding(bottom = 8.dp)) }
     }
 }
+
+private const val RECENT_OPERATIONS = 8
 
 /** Линия остатка по дням; пунктир — подушка, ниже неё линия красная. */
 @Composable

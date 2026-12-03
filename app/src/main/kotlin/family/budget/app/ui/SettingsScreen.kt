@@ -26,7 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
+import family.budget.app.data.BankSms
 import family.budget.app.data.ImportSummary
+import family.budget.app.data.SmsSummary
 import family.budget.core.Money
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,6 +41,7 @@ fun SettingsScreen(
     onSetBalance: (Long) -> Unit,
     onSetBuffer: (Long) -> Unit,
     importCsv: (String) -> ImportSummary,
+    importSms: (List<BankSms>) -> SmsSummary,
     onImported: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -92,6 +95,8 @@ fun SettingsScreen(
         Setting("Подушка", "${Money.format(state.bufferCents)} — прогноз предупреждает, если остаток опустится ниже") { editBuffer = true }
         Setting("Доходы: зарплата, Kindergeld, пособие", "Сумма, день и дата первой выплаты меняются на вкладке «Регулярные»", onClick = onImported)
 
+        SmsSection(state, importSms)
+
         Text("Выписка Sparkasse", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         Text(
             "В онлайн-банке: Umsätze → Export → CSV-CAMT. Приложение добавит операции, определит категории и найдёт регулярные платежи. Повторный импорт дубликатов не создаёт.",
@@ -103,7 +108,7 @@ fun SettingsScreen(
         val needReview = state.transactions.count { it.isExpense && it.needsReview }
         Text("Операций в журнале: ${state.transactions.size}" + if (needReview > 0) " · без уверенной категории: $needReview" else "", style = MaterialTheme.typography.bodyMedium)
         Text(
-            "Дальше по плану: чтение SMS банка, лимиты по категориям, ИИ-анализ и общий бюджет на двух телефонах.",
+            "Дальше по плану: лимиты по категориям, ИИ-анализ и общий бюджет на двух телефонах.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 16.dp),
         )
     }

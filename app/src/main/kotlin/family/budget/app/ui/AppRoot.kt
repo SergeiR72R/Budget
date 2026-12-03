@@ -91,6 +91,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetBalance = { repository.setBalance(it, today) },
                 onSetBuffer = repository::setBuffer,
                 importCsv = repository::importCsv,
+                importSms = { repository.importSms(it) },
                 onImported = { tab = Tab.RECURRING },
             )
         }

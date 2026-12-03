@@ -29,7 +29,7 @@ object Ledger {
         var skipped = 0
         for (raw in incoming.sortedBy { it.date }) {
             if (raw.id in ids) { skipped++; continue }
-            val tx = categorizer.apply(raw)
+            val tx = fromHistory(categorizer.apply(raw), list)
             val duplicate = Matcher.findDuplicate(tx, list)
             val result = if (duplicate != null) {
                 merged++
@@ -60,6 +60,18 @@ object Ledger {
     }
 
     fun settledKeys(transactions: List<Transaction>): Set<String> = transactions.mapNotNullTo(HashSet()) { it.settledKey }
+
+    /**
+     * SMS обрезает название до девяти символов, и правила его не узнают. Если в журнале уже есть операция
+     * с тем же началом названия и уверенной категорией (обычно из выписки) — берём категорию оттуда.
+     */
+    private fun fromHistory(tx: Transaction, known: List<Transaction>): Transaction {
+        if (tx.source != TxSource.SMS || !tx.needsReview) return tx
+        val like = known.asSequence()
+            .filter { it.category != null && !it.needsReview && it.isExpense == tx.isExpense && Matcher.samePayee(it.payee, tx.payee) }
+            .maxByOrNull { it.date } ?: return tx
+        return tx.copy(category = like.category, categorySource = CategorySource.LEARNED, confidence = 0.85)
+    }
 
     private fun link(tx: Transaction, planned: List<Planned>, settled: Set<String>): Transaction {
         if (tx.plannedId != null) return tx

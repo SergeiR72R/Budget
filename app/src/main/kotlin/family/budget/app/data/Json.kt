@@ -88,6 +88,8 @@ object Json {
         .put("buffer", s.bufferCents)
         .put("balance", s.balanceCents)
         .putOpt("balanceDate", s.balanceDate)
+        .put("balanceMillis", s.balanceMillis)
+        .put("lastSmsMillis", s.lastSmsMillis)
         .put("suggestions", JSONArray(s.suggestions.map(::planned)))
         .put("dismissed", JSONArray(s.dismissedSuggestions))
 
@@ -105,6 +107,8 @@ object Json {
         bufferCents = o.optLong("buffer", 15_000),
         balanceCents = o.optLong("balance", 0),
         balanceDate = o.date("balanceDate"),
+        balanceMillis = o.optLong("balanceMillis", 0),
+        lastSmsMillis = o.optLong("lastSmsMillis", 0),
         suggestions = o.optJSONArray("suggestions").mapObjects(::planned),
         dismissedSuggestions = o.optJSONArray("dismissed").strings(),
     )

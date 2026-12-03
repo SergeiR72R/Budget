@@ -14,3 +14,7 @@ captures/
 *.CSV
 secrets.properties
 google-services.json
+
+# Ключи подписи хранятся вне репозитория
+*.keystore
+*.jks

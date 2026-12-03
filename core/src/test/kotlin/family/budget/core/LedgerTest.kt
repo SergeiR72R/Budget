@@ -93,4 +93,15 @@ class LedgerTest {
         assertEquals(125_000, Money.parseInput("1 250"))
         assertNull(Money.parseInput("abc"))
     }
+
+    @Test fun shortSmsNameTakesCategoryFromStatementHistory() {
+        val history = Ledger.add(emptyList(), listOf(csv("c1", "2026-11-05", -6_900, "Stadtwerke Musterstadt GmbH", TxType.DIRECT_DEBIT, purpose = "Abschlag Strom")), emptyList())
+        assertEquals(Category.HOUSING, history.transactions.single().category)
+        // «Stadtwerk» правилам не знаком, но такой получатель уже был в выписке.
+        val result = Ledger.add(history.transactions, listOf(sms("s1", "2026-12-20", -7_100, "Stadtwerk")), emptyList())
+        val tx = result.transactions.first { it.id == "s1" }
+        assertEquals(Category.HOUSING, tx.category)
+        assertEquals(CategorySource.LEARNED, tx.categorySource)
+        assertTrue(!tx.needsReview)
+    }
 }

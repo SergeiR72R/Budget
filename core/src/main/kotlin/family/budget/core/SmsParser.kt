@@ -64,6 +64,18 @@ object SmsParser {
             )
         }
 
+    /**
+     * Постоянный идентификатор сообщения: одно и то же SMS из истории и из входящего уведомления должно дать
+     * один ключ. В тексте есть новый остаток, поэтому двух одинаковых сообщений не бывает; без остатка
+     * добавляем дату.
+     */
+    fun messageId(body: String, receivedOn: LocalDate): String {
+        val text = normalize(body).filterNot { it.isWhitespace() }
+        val salt = if (SALDO.containsMatchIn(normalize(body))) "" else receivedOn.toString()
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest((text + salt).toByteArray())
+        return "sms-" + hash.take(8).joinToString("") { "%02x".format(it) }
+    }
+
     /** Мессенджеры переносят длинные строки: «1.234,56\nEUR» должно читаться как одна сумма. */
     private fun normalize(body: String): String =
         body.replace("\r", "").replace("\u00a0", " ").replace(Regex("""(\d)\s*\n\s*EUR"""), "$1 EUR")

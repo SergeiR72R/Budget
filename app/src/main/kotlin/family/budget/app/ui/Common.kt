@@ -33,12 +33,14 @@ import java.util.Locale
 private val ru = Locale("ru")
 val dayMonth: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM", ru)
 val dayMonthWeekday: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM, EE", ru)
+val dayMonthTime: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM, HH:mm", ru)
 val fullDate: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", ru)
 val monthYear: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", ru)
 
 fun LocalDate.relative(today: LocalDate): String = when (this) {
     today -> "сегодня"
     today.plusDays(1) -> "завтра"
+    today.minusDays(1) -> "вчера"
     else -> format(dayMonthWeekday)
 }
 

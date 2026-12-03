@@ -12,14 +12,23 @@ import family.budget.core.Period
 import family.budget.core.Planned
 import family.budget.core.RecurringDetector
 import family.budget.core.Schedule
+import family.budget.core.SmsParser
+import family.budget.core.Transaction
 import family.budget.core.TxSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.abs
+
+/** Сообщение банка: текст, время получения и отправитель. */
+data class BankSms(val body: String, val timeMillis: Long, val sender: String? = null)
+
+data class SmsSummary(val messages: Int, val added: Int, val merged: Int, val skipped: Int, val newTransactions: List<Transaction> = emptyList())
 
 data class ImportSummary(val added: Int, val merged: Int, val skipped: Int, val suggestions: Int)
 
@@ -55,7 +64,8 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
         bufferCents = state.bufferCents,
     )
 
-    fun setBalance(cents: Long, today: LocalDate) = update { it.copy(balanceCents = cents, balanceDate = today) }
+    fun setBalance(cents: Long, today: LocalDate, nowMillis: Long = System.currentTimeMillis()) =
+        update { it.copy(balanceCents = cents, balanceDate = today, balanceMillis = nowMillis) }
     fun setBuffer(cents: Long) = update { it.copy(bufferCents = cents.coerceAtLeast(0)) }
     fun markSettled(key: String) = update { it.copy(manualSettled = it.manualSettled + key) }
 
@@ -92,6 +102,35 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
                 .filter { p -> p.id !in s.dismissedSuggestions && s.planned.none { known -> sameItem(known, p) } }
             summary = ImportSummary(result.added, result.merged, result.skipped, found.size)
             s.copy(transactions = result.transactions, suggestions = found)
+        }
+        return summary
+    }
+
+    /**
+     * SMS банка: операции попадают в журнал (повторное чтение тех же сообщений ничего не меняет),
+     * остаток берётся из самого свежего сообщения, если оно новее ручного ввода.
+     */
+    fun importSms(messages: List<BankSms>, zone: ZoneId = ZoneId.systemDefault()): SmsSummary {
+        val bank = messages.filter { SmsParser.looksLikeBankSms(it.sender, it.body) }.sortedBy { it.timeMillis }
+        if (bank.isEmpty()) return SmsSummary(0, 0, 0, 0)
+        fun day(sms: BankSms): LocalDate = Instant.ofEpochMilli(sms.timeMillis).atZone(zone).toLocalDate()
+        var summary = SmsSummary(bank.size, 0, 0, 0)
+        update { s ->
+            val incoming = bank.flatMap { sms -> SmsParser.toTransactions(sms.body, day(sms), SmsParser.messageId(sms.body, day(sms))) }
+            val known = s.transactions.flatMapTo(HashSet()) { listOfNotNull(it.id, it.altId) }
+            val result = Ledger.add(s.transactions, incoming, s.planned, Categorizer(s.learned))
+            val incomingIds = incoming.mapTo(HashSet()) { it.id }
+            val fresh = result.transactions.filter { it.id in incomingIds && it.id !in known }
+            summary = SmsSummary(bank.size, result.added, result.merged, result.skipped, fresh)
+
+            val balanceMillis = if (s.balanceMillis > 0) s.balanceMillis else s.balanceDate?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: 0
+            val latest = bank.lastOrNull { sms -> sms.timeMillis >= balanceMillis && SmsParser.parse(sms.body).lastOrNull()?.balanceAfterCents != null }
+            val withBalance = if (latest == null) s else s.copy(
+                balanceCents = SmsParser.parse(latest.body).last().balanceAfterCents!!,
+                balanceDate = day(latest),
+                balanceMillis = latest.timeMillis,
+            )
+            withBalance.copy(transactions = result.transactions, lastSmsMillis = maxOf(s.lastSmsMillis, bank.last().timeMillis))
         }
         return summary
     }

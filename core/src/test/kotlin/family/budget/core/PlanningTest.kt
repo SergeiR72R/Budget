@@ -137,3 +137,38 @@ class PlanningTest {
         assertFalse(Category.INCOME in p)
     }
 }
+
+class AlertsTest {
+    private val today = LocalDate.of(2026, 12, 3)
+    private fun d(s: String) = LocalDate.parse(s)
+    private val salary = Planned("salary", "Зарплата", 300_000, Schedule(Period.MONTHLY, d("2026-12-23")), Category.INCOME)
+    private val rent = Planned("rent", "Аренда", -90_000, Schedule(Period.MONTHLY, d("2026-12-04")), Category.HOUSING)
+    private val gym = Planned("gym", "Спортзал", -2_500, Schedule(Period.MONTHLY, d("2026-12-04")), Category.LEISURE)
+    private fun forecast(balance: Long) = ForecastEngine.run(today, balance, listOf(salary, rent, gym))
+    private fun spent(cents: Long) = Transaction("t", today, -cents, "REWE SAGT", source = TxSource.SMS)
+
+    @Test fun statusAfterPurchaseIsQuiet() {
+        val alerts = Alerts.afterOperations(forecast(200_000), forecast(197_000), listOf(spent(3_000)))
+        assertEquals(1, alerts.size)
+        assertEquals(Alerts.STATUS_ID, alerts[0].id)
+        assertTrue(alerts[0].title.startsWith("Можно тратить"))
+        assertTrue("REWE SAGT" in alerts[0].text)
+        assertTrue(!alerts[0].urgent)
+    }
+
+    @Test fun purchaseThatEatsTheRentMoneyIsLoud() {
+        val alerts = Alerts.afterOperations(forecast(120_000), forecast(100_000), listOf(spent(20_000)))
+        assertEquals(listOf(Alerts.STATUS_ID, Alerts.SHORTFALL_ID), alerts.map { it.id })
+        assertTrue(alerts[1].urgent)
+        // Нехватка была и раньше — повторно не шумим.
+        assertEquals(1, Alerts.afterOperations(forecast(100_000), forecast(99_000), listOf(spent(1_000))).size)
+    }
+
+    @Test fun bigChargesAreAnnouncedOnce() {
+        val first = Alerts.daily(forecast(200_000))
+        // Мелкое списание в тот же день не упоминается.
+        assertEquals(listOf("rent@2026-12-04"), first.map { it.id })
+        assertTrue(first[0].title.startsWith("Завтра спишется"))
+        assertTrue(Alerts.daily(forecast(200_000), announced = setOf("rent@2026-12-04")).isEmpty())
+    }
+}
