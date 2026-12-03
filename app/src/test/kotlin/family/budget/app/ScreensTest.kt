@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -24,6 +25,9 @@ import family.budget.app.data.Repository
 import family.budget.app.sms.SmsInbox
 import family.budget.app.ui.AppRoot
 import family.budget.app.ui.BudgetTheme
+import family.budget.app.ui.JournalFilter
+import family.budget.app.ui.description
+import family.budget.app.ui.journal
 import family.budget.app.ui.Tab
 import family.budget.core.Category
 import family.budget.core.CategorySource
@@ -367,6 +371,46 @@ class ScreensTest {
                 row("%02d.$m.26".format(day), "KARTENZAHLUNG", "", "REWE Markt 4711/Hauptstr. 1/Berlin/DE", "-${23 + i * 7 + k * 11},${10 + k}")
             }
         }
+    }
+
+    @Test fun journalShowsEveryOperationWithCategoryAndDescription() {
+        val repo = repository()
+        repo.importCsv(csv)
+        repo.setBalance(175_000, today)
+        val all = repo.state.value.transactions
+        assertEquals(28, all.size)
+        assertEquals(4, journal(all, JournalFilter.INCOME, null, "").size)
+        assertEquals(4, journal(all, JournalFilter.ALL, null, "miete").size)
+        assertEquals(12, journal(all, JournalFilter.EXPENSES, Category.GROCERIES, "").size)
+        assertEquals(1, journal(all, JournalFilter.ALL, null, "rewe 23,10").size)
+        assertEquals("Оплата картой", description(all.first { "YOUTUBE" in it.payee }))
+        assertEquals("Miete", description(all.first { it.purpose == "Miete" }))
+
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Все операции"))
+        compose.onNodeWithText("Все операции").performClick()
+        compose.onNodeWithText("Операций: 28", substring = true).assertExists()
+        compose.onNodeWithText("Ноябрь 2026").assertExists()
+        shoot("23-journal")
+
+        compose.onNodeWithText("Поступления").performClick()
+        compose.onNodeWithText("Операций: 4", substring = true).assertExists()
+        compose.onNodeWithText("Все").performClick()
+        compose.onNodeWithText("Поиск: магазин, описание, сумма").performTextReplacement("miete")
+        compose.onNodeWithText("Операций: 4", substring = true).assertExists()
+        compose.onAllNodesWithText("Max Vermieter")[0].performClick()
+
+        // Карточка операции: описание платежа, тип, получатель, категория.
+        compose.onNodeWithText("Описание платежа").assertExists()
+        compose.onNodeWithText("Miete").assertExists()
+        compose.onNodeWithText("−900,00\u00a0€").assertExists()
+        shoot("24-operation")
+        compose.onNodeWithText("Изменить категорию").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Перевод — не считать расходом", substring = true))
+        compose.onNodeWithText("Перевод — не считать расходом", substring = true).performClick()
+        assertEquals(Category.TRANSFER, repo.state.value.transactions.first { it.date == d("2026-11-28") }.category)
+        compose.onNodeWithText("Назад").performClick()
+        compose.onNodeWithText("Операций: 4", substring = true).assertExists()
     }
 
     @Test fun importFindsRecurringAndSurvivesRestart() {

@@ -62,6 +62,7 @@ fun BudgetScreen(
     onSetCategory: (String, Category) -> Unit,
     /** Сколько можно потратить до зарплаты сверх регулярных списаний; null — показывать нечего. */
     spendableCents: Long? = null,
+    onOpenJournal: () -> Unit = {},
 ) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
     var category by rememberSaveable { mutableStateOf(Category.OTHER) }
@@ -163,7 +164,12 @@ fun BudgetScreen(
             item { Text("Без лимита", style = MaterialTheme.typography.titleMedium) }
             items(withoutLimit, key = { "free-" + it.category.name }) { p -> LimitRow(p, 0) { category = p.category; sheet = Sheet.CATEGORY } }
         }
-        item { OutlinedButton(onClick = { sheet = Sheet.ALL }) { Text("Все операции периода") } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { sheet = Sheet.ALL }) { Text("Операции периода") }
+                OutlinedButton(onClick = onOpenJournal) { Text("Весь журнал") }
+            }
+        }
         item { AiReportCard(state, Modifier.padding(bottom = 16.dp)) }
     }
 }
@@ -248,7 +254,7 @@ private fun Operations(
 }
 
 @Composable
-private fun CategoryChooser(tx: Transaction, padding: PaddingValues, onDismiss: () -> Unit, onPick: (Category) -> Unit) {
+internal fun CategoryChooser(tx: Transaction, padding: PaddingValues, onDismiss: () -> Unit, onPick: (Category) -> Unit) {
     BackHandler(onBack = onDismiss)
     val options = Category.entries.filter { it.isSpending } + Category.TRANSFER
     LazyColumn(Modifier.padding(padding).padding(horizontal = 16.dp)) {

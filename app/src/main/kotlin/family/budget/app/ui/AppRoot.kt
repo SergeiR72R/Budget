@@ -86,6 +86,8 @@ fun BudgetTheme(content: @Composable () -> Unit) {
 fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME, ai: Ai? = null, sync: SyncEngine? = null) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(startTab) }
+    // Журнал всех операций открывается поверх вкладки; нажатие на любую вкладку его закрывает.
+    var journal by rememberSaveable { mutableStateOf(false) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
     val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
     val context = LocalContext.current
@@ -114,7 +116,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                     val badge = if (t == Tab.RECURRING && state.suggestions.isNotEmpty()) " (${state.suggestions.size})" else ""
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t },
+                        onClick = { tab = t; journal = false },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(t.title + badge) },
                     )
@@ -122,6 +124,10 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
             }
         },
     ) { padding ->
+        if (journal) {
+            JournalScreen(state, today, padding, onBack = { journal = false }, onSetCategory = repository::setCategory)
+            return@Scaffold
+        }
         when (tab) {
             Tab.HOME -> HomeScreen(
                 state, forecast, padding,
@@ -130,6 +136,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onOpenImport = { tab = Tab.SETTINGS },
                 smsConnected = smsConnected || smsElsewhere,
                 smsElsewhere = smsElsewhere && !smsConnected,
+                onOpenJournal = { journal = true },
                 onConnectSms = {
                     askSms.launch(buildList {
                         add(Manifest.permission.READ_SMS)
@@ -144,6 +151,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetLimit = repository::setLimit,
                 onFillLimits = { repository.fillLimits(today) },
                 onSetCategory = repository::setCategory,
+                onOpenJournal = { journal = true },
                 spendableCents = remember(state, today) { repository.spendable(state, today) }.takeIf { it < Long.MAX_VALUE / 8 },
             )
             Tab.CALENDAR -> CalendarScreen(forecast, padding, balanceKnown = state.balanceDate != null)

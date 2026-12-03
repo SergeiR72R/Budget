@@ -56,6 +56,7 @@ fun HomeScreen(
     onOpenCalendar: () -> Unit = {},
     /** SMS банка читает другой телефон семьи (или эта версия приложения их не читает). */
     smsElsewhere: Boolean = false,
+    onOpenJournal: () -> Unit = {},
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
@@ -221,7 +222,7 @@ fun HomeScreen(
         if (state.transactions.isNotEmpty()) {
             item { Text("Последние операции", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
             items(state.transactions.take(RECENT_OPERATIONS), key = { it.id }) { tx ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable(onClick = onOpenJournal).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     CategoryBadge(tx.category)
                     Column(Modifier.weight(1f)) {
                         Text(tx.payee.substringBefore('/').ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
@@ -237,6 +238,9 @@ fun HomeScreen(
                 }
                 HorizontalDivider()
             }
+        }
+        if (state.transactions.isNotEmpty()) {
+            item { Button(onClick = onOpenJournal, modifier = Modifier.padding(top = 4.dp)) { Text("Все операции") } }
         }
         item { Text("", Modifier.padding(bottom = 8.dp)) }
     }
