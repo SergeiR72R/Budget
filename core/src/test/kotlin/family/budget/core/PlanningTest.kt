@@ -129,7 +129,7 @@ class PlanningTest {
 
         val housing = p.getValue(Category.HOUSING)
         assertEquals(90_000, housing.projectedCents) // регулярный платёж не экстраполируется
-        assertEquals(LimitStatus.WARNING, housing.status)
+        assertEquals(LimitStatus.OK, housing.status) // 90 % лимита, но это плановая аренда — не предупреждаем
 
         assertEquals(2_000, p.getValue(Category.OTHER).spentCents) // без категории -> «Прочее»
         assertEquals(LimitStatus.OVER, p.getValue(Category.OTHER).status)
@@ -222,5 +222,27 @@ class LimitsTest {
         assertEquals("Продукты: лимит превышен", over.single().title)
         // Категории без лимита не шумят.
         assertTrue(Alerts.limits(emptyList(), Budget.progress(emptyMap(), listOf(spend("z", "2026-11-26", 99_000, Category.ONLINE)), period, today), period).isEmpty())
+    }
+}
+
+class FixedLimitsTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val period = BudgetPeriod(d("2026-11-25"), d("2026-12-25"))
+    private fun spend(id: String, date: String, cents: Long, category: Category, plannedId: String? = null) =
+        Transaction(id, d(date), -cents, "X", category = category, confidence = 1.0, source = TxSource.CSV, plannedId = plannedId)
+
+    @Test fun rentPaidOnDayOneIsNotAWarning() {
+        val limits = mapOf(Category.HOUSING to 103_000L)
+        val fixed = mapOf(Category.HOUSING to 96_900L)
+        val rent = spend("r", "2026-11-27", 90_000, Category.HOUSING, plannedId = "rent")
+        // 87 % лимита — но это аренда, которая и должна была списаться.
+        val calm = Budget.progress(limits, listOf(rent), period, d("2026-12-03"), fixed).single()
+        assertEquals(LimitStatus.OK, calm.status)
+        assertEquals(6_100, calm.flexibleLimitCents)
+        // Нерегулярные траты съели свободную часть лимита — вот это уже повод предупредить.
+        val tight = Budget.progress(limits, listOf(rent, spend("x", "2026-11-28", 5_500, Category.HOUSING)), period, d("2026-12-03"), fixed).single()
+        assertEquals(LimitStatus.WARNING, tight.status)
+        val over = Budget.progress(limits, listOf(rent, spend("x", "2026-11-28", 14_000, Category.HOUSING)), period, d("2026-12-03"), fixed).single()
+        assertEquals(LimitStatus.OVER, over.status)
     }
 }

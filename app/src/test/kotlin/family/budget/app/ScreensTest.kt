@@ -314,6 +314,21 @@ class ScreensTest {
         assertEquals("ok", Groq.content("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"))
     }
 
+    @Test fun presetIsUsedOnlyWhileTheAppIsEmpty() {
+        val preset = AppState(planned = plan, limits = mapOf(Category.GROCERIES to 60_000))
+        val file = File(tmp.root, "preset-state.json")
+        // Первый запуск: файла ещё нет — берутся предустановки.
+        val first = Repository(file, today, preset = { preset })
+        assertEquals(preset, first.state.value)
+        // Пользователь что-то поменял — дальше живут его данные, предустановки больше не применяются.
+        first.setBalance(123_400, today, nowMillis = 1)
+        val second = Repository(file, today, preset = { AppState(planned = emptyList()) })
+        assertEquals(123_400, second.state.value.balanceCents)
+        assertEquals(plan.size, second.state.value.planned.size)
+        // Без предустановок приложение стартует пустым, с одним заведённым пособием.
+        assertTrue(Repository(File(tmp.root, "none.json"), today).state.value.isEmpty)
+    }
+
     @Test fun smsPermissionIsAskedFirst() {
         val repo = repository()
         compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.SETTINGS) } }

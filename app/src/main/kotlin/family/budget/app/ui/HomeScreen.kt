@@ -44,6 +44,7 @@ fun HomeScreen(
     onSetBalance: (Long) -> Unit,
     onMarkSettled: (String) -> Unit,
     onOpenImport: () -> Unit,
+    smsConnected: Boolean = true,
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
@@ -77,6 +78,17 @@ fun HomeScreen(
                 )
             }
         }
+        if (!smsConnected && !state.isEmpty) {
+            item {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("SMS банка не подключены", style = MaterialTheme.typography.titleMedium)
+                        Text("Без них остаток и списания не обновляются сами — их придётся вводить вручную.")
+                        Button(onClick = onOpenImport) { Text("Подключить в настройках") }
+                    }
+                }
+            }
+        }
         if (state.isEmpty) {
             item {
                 Card {
@@ -88,45 +100,56 @@ fun HomeScreen(
                 }
             }
         }
-        item {
-            val short = forecast.shortfallCents > 0
-            Card(colors = CardDefaults.cardColors(containerColor = if (short) danger.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    if (short) {
-                        Text("Не хватает ${Money.format(forecast.shortfallCents)}", style = MaterialTheme.typography.headlineSmall, color = danger, fontWeight = FontWeight.SemiBold)
-                        forecast.firstBelowBuffer?.let {
-                            Text("${it.date.format(dayMonth)} остаток опустится ниже подушки ${Money.format(forecast.bufferCents)}: денег на регулярные списания не хватит")
-                        }
-                    } else {
-                        Text("Можно тратить", style = MaterialTheme.typography.labelLarge)
-                        Text("${Money.format(forecast.dailyAllowanceCents)} в день", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                        forecast.nextMainIncome?.let {
-                            val days = ChronoUnit.DAYS.between(today, it)
-                            Text("${Money.format(forecast.allowanceUntilIncomeCents)} до поступления ${it.format(dayMonth)} (через $days дн.)")
+        if (state.balanceDate == null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Text(
+                        "Остаток пока не известен. Прогноз и «можно тратить в день» появятся, как только придёт SMS банка или вы введёте остаток вручную.",
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            item {
+                val short = forecast.shortfallCents > 0
+                Card(colors = CardDefaults.cardColors(containerColor = if (short) danger.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        if (short) {
+                            Text("Не хватает ${Money.format(forecast.shortfallCents)}", style = MaterialTheme.typography.headlineSmall, color = danger, fontWeight = FontWeight.SemiBold)
+                            forecast.firstBelowBuffer?.let {
+                                Text("${it.date.format(dayMonth)} остаток опустится ниже подушки ${Money.format(forecast.bufferCents)}: денег на регулярные списания не хватит")
+                            }
+                        } else {
+                            Text("Можно тратить", style = MaterialTheme.typography.labelLarge)
+                            Text("${Money.format(forecast.dailyAllowanceCents)} в день", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                            forecast.nextMainIncome?.let {
+                                val days = ChronoUnit.DAYS.between(today, it)
+                                Text("${Money.format(forecast.allowanceUntilIncomeCents)} до поступления ${it.format(dayMonth)} (через $days дн.)")
+                            }
                         }
                     }
                 }
             }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AmountRow("Отложено на регулярные списания", forecast.reservedUntilIncomeCents)
-                    AmountRow("Подушка", forecast.bufferCents)
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    AmountRow("Свободно сейчас", forecast.freeNowCents, bold = true)
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AmountRow("Отложено на регулярные списания", forecast.reservedUntilIncomeCents)
+                        AmountRow("Подушка", forecast.bufferCents)
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        AmountRow("Свободно сейчас", forecast.freeNowCents, bold = true)
+                    }
                 }
             }
-        }
-        item {
-            Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
-            BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(140.dp).padding(top = 8.dp))
-            val low = forecast.days.take(45).minBy { it.balanceCents }
-            Text(
-                "Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (low.balanceCents < forecast.bufferCents) danger else MaterialTheme.colorScheme.outline,
-            )
+            item {
+                Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
+                BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(140.dp).padding(top = 8.dp))
+                val low = forecast.days.take(45).minBy { it.balanceCents }
+                Text(
+                    "Минимум ${Money.format(low.balanceCents)} — ${low.date.format(dayMonth)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (low.balanceCents < forecast.bufferCents) danger else MaterialTheme.colorScheme.outline,
+                )
+            }
         }
         item { Text("Ближайшие списания и поступления", style = MaterialTheme.typography.titleMedium) }
         if (upcoming.isEmpty()) {

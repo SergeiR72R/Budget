@@ -27,13 +27,21 @@ data class LimitProgress(
     val daysLeft: Long,
     /** Прогноз трат к концу периода при нынешнем темпе. */
     val projectedCents: Long,
+    /** Регулярные списания категории за период — обязательная часть лимита. */
+    val fixedCents: Long = 0,
+    /** Траты, не привязанные к регулярным платежам. */
+    val irregularCents: Long = spentCents,
 ) {
     val remainingCents: Long get() = limitCents - spentCents
+    /** Часть лимита сверх регулярных списаний — то, чем можно распоряжаться. */
+    val flexibleLimitCents: Long get() = limitCents - fixedCents
     val perDayLeftCents: Long get() = if (daysLeft > 0) (remainingCents / daysLeft).coerceAtLeast(0) else 0
     val status: LimitStatus
         get() = when {
             spentCents > limitCents -> LimitStatus.OVER
-            spentCents * 100 >= limitCents * Budget.WARNING_PERCENT || projectedCents > limitCents -> LimitStatus.WARNING
+            // Аренда, списанная в первый день, — не повод для тревоги: порог 80 % считаем по свободной части лимита.
+            flexibleLimitCents <= 0 -> LimitStatus.OK
+            irregularCents * 100 >= flexibleLimitCents * Budget.WARNING_PERCENT || projectedCents > limitCents -> LimitStatus.WARNING
             else -> LimitStatus.OK
         }
 }
@@ -61,6 +69,8 @@ object Budget {
         txs: List<Transaction>,
         period: BudgetPeriod,
         today: LocalDate,
+        /** Регулярные списания по категориям за период (см. [plannedByCategory]). */
+        fixed: Map<Category, Long> = emptyMap(),
     ): List<LimitProgress> {
         val inPeriod = txs.filter { it.date in period }
         val spent = spentByCategory(inPeriod, period)
@@ -71,8 +81,10 @@ object Budget {
         return (limits.keys + spent.keys).distinct().map { c ->
             val s = spent[c] ?: 0
             val v = irregular[c] ?: 0
-            val projected = if (elapsed >= MIN_DAYS_FOR_PACE) (s - v) + v * period.totalDays / elapsed else s
-            LimitProgress(c, limits[c] ?: 0, s, daysLeft, projected)
+            // Регулярная часть известна заранее, по темпу продлеваем только нерегулярные траты.
+            val regular = maxOf(s - v, fixed[c] ?: 0)
+            val projected = if (elapsed >= MIN_DAYS_FOR_PACE) regular + v * period.totalDays / elapsed else maxOf(s, regular + v)
+            LimitProgress(c, limits[c] ?: 0, s, daysLeft, projected, fixed[c] ?: 0, v)
         }.sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
     }
 

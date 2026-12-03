@@ -41,17 +41,23 @@ data class UnknownPayee(val key: String, val name: String, val city: String)
 data class ImportSummary(val added: Int, val merged: Int, val skipped: Int, val suggestions: Int)
 
 /** Единственный владелец состояния: все изменения идут через него и сразу сохраняются на диск. */
-class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
+class Repository(
+    private val file: File,
+    today: LocalDate = LocalDate.now(),
+    /** Предустановки для первого запуска: применяются, пока в приложении ещё ничего не заведено. */
+    private val preset: () -> AppState? = { null },
+) {
     private val _state = MutableStateFlow(load(today))
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private fun load(today: LocalDate): AppState {
         if (file.exists()) {
-            runCatching { return Json.state(JSONObject(file.readText())) }
+            val saved = runCatching { Json.state(JSONObject(file.readText())) }.getOrNull()
+            if (saved != null && !saved.isEmpty) return saved
             // Повреждённый файл не удаляем молча: оставляем копию рядом, чтобы данные можно было спасти.
-            runCatching { file.copyTo(File(file.parentFile, file.name + ".broken"), overwrite = true) }
+            if (saved == null) runCatching { file.copyTo(File(file.parentFile, file.name + ".broken"), overwrite = true) }
         }
-        return AppState(planned = listOf(defaultBenefit(today)))
+        return runCatching(preset).getOrNull() ?: AppState(planned = listOf(defaultBenefit(today)))
     }
 
     @Synchronized
@@ -76,8 +82,10 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
         update { it.copy(balanceCents = cents, balanceDate = today, balanceMillis = nowMillis) }
     fun period(state: AppState, today: LocalDate): BudgetPeriod = Budget.period(state.planned, today)
 
-    fun progress(state: AppState, today: LocalDate): List<LimitProgress> =
-        Budget.progress(state.limits, state.transactions, period(state, today), today)
+    fun progress(state: AppState, today: LocalDate): List<LimitProgress> {
+        val period = period(state, today)
+        return Budget.progress(state.limits, state.transactions, period, today, Budget.plannedByCategory(state.planned, period))
+    }
 
     /** Лимит категории на бюджетный период; 0 убирает лимит. */
     fun setLimit(category: Category, cents: Long) = update {

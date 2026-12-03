@@ -21,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import family.budget.app.sms.SmsInbox
 import androidx.compose.ui.graphics.vector.ImageVector
 import family.budget.app.ai.Ai
 import family.budget.app.ai.AiAssistant
@@ -60,6 +63,12 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
     var tab by rememberSaveable { mutableStateOf(startTab) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
     val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
+    val context = LocalContext.current
+    var smsConnected by remember { mutableStateOf(SmsInbox.hasPermission(context)) }
+    LifecycleResumeEffect(Unit) {
+        smsConnected = SmsInbox.hasPermission(context)
+        onPauseOrDispose { }
+    }
 
     Scaffold(
         bottomBar = {
@@ -82,6 +91,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetBalance = { repository.setBalance(it, today) },
                 onMarkSettled = repository::markSettled,
                 onOpenImport = { tab = Tab.SETTINGS },
+                smsConnected = smsConnected,
             )
             Tab.BUDGET -> BudgetScreen(
                 state, repository.period(state, today), remember(state, today) { repository.progress(state, today) }, today, padding,

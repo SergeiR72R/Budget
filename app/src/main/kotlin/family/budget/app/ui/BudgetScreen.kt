@@ -184,8 +184,8 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
             )
             val note = when {
                 p.status == LimitStatus.OVER -> "Перерасход ${Money.format(-p.remainingCents)}"
-                aheadCents > 0 -> "Осталось ${Money.format(p.remainingCents)} · впереди регулярные списания ${Money.format(aheadCents)}"
                 p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · при таком темпе выйдет ${Money.format(p.projectedCents)}"
+                aheadCents > 0 -> "Осталось ${Money.format(p.remainingCents)} · впереди регулярные списания ${Money.format(aheadCents)}"
                 else -> "Осталось ${Money.format(p.remainingCents)} · ${Money.format(p.perDayLeftCents)} в день"
             }
             Text(note, style = MaterialTheme.typography.bodySmall, color = color)
