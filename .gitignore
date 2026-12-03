@@ -1,0 +1,16 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+*.apk
+*.aab
+*.keystore
+*.jks
+# Личные финансовые данные и ключи никогда не попадают в репозиторий
+*.csv
+*.CSV
+secrets.properties
+google-services.json
