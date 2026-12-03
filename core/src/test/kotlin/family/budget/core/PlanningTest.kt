@@ -172,3 +172,55 @@ class AlertsTest {
         assertTrue(Alerts.daily(forecast(200_000), announced = setOf("rent@2026-12-04")).isEmpty())
     }
 }
+
+class LimitsTest {
+    private fun d(s: String) = LocalDate.parse(s)
+    private val today = d("2026-12-03")
+    private val salary = Planned("salary", "Зарплата", 200_000, Schedule(Period.MONTHLY, d("2026-11-25")), Category.INCOME)
+    private val rent = Planned("rent", "Аренда", -90_000, Schedule(Period.MONTHLY, d("2026-11-28")), Category.HOUSING)
+    private val card = Planned("card", "Рассрочка", -27_500, Schedule(Period.MONTHLY, d("2026-11-30")), Category.LOANS)
+    private val period = Budget.period(listOf(salary, rent, card), today)
+    private fun spend(id: String, date: String, cents: Long, category: Category, plannedId: String? = null) =
+        Transaction(id, d(date), -cents, "X", category = category, confidence = 1.0, source = TxSource.CSV, plannedId = plannedId)
+
+    @Test fun periodRunsFromSalaryToSalary() {
+        assertEquals(BudgetPeriod(d("2026-11-25"), d("2026-12-25")), period)
+        assertEquals(mapOf(Category.HOUSING to 90_000L, Category.LOANS to 27_500L), Budget.plannedByCategory(listOf(salary, rent, card), period))
+    }
+
+    @Test fun suggestedLimitsFitIntoIncome() {
+        val history = listOf(
+            spend("a", "2026-09-10", 70_000, Category.GROCERIES), spend("b", "2026-10-10", 80_000, Category.GROCERIES),
+            spend("c", "2026-11-10", 75_000, Category.GROCERIES), spend("d", "2026-10-15", 60_000, Category.ONLINE),
+            // Уже привязанные к регулярным платежам операции в «гибкую» часть не попадают.
+            spend("e", "2026-10-28", 90_000, Category.HOUSING, plannedId = "rent"),
+        )
+        val limits = Budget.suggestLimits(listOf(salary, rent, card), history, period)
+        // Обязательное остаётся как есть: аренда и рассрочка.
+        assertEquals(90_000, limits[Category.HOUSING])
+        assertEquals(27_500, limits[Category.LOANS])
+        // Средние траты (750 € и 200 €) не помещаются в остаток дохода 825 € и урезаются пропорционально.
+        assertEquals(65_000, limits[Category.GROCERIES])
+        assertEquals(17_000, limits[Category.ONLINE])
+        assertTrue(limits.values.sum() <= 200_000)
+
+        // При достаточном доходе лимиты равны средним тратам, округлённым вверх до 10 €.
+        val rich = Budget.suggestLimits(listOf(salary.copy(amountCents = 500_000), rent, card), history, period)
+        assertEquals(75_000, rich[Category.GROCERIES])
+        assertEquals(20_000, rich[Category.ONLINE])
+    }
+
+    @Test fun limitAlertsFireOnceOnCrossing() {
+        val limits = mapOf(Category.GROCERIES to 50_000L)
+        fun progress(vararg spent: Long) = Budget.progress(limits, spent.mapIndexed { i, c -> spend("t$i", "2026-11-26", c, Category.GROCERIES) }, period, d("2026-11-27"))
+        assertTrue(Alerts.limits(progress(10_000), progress(10_000, 5_000), period).isEmpty())
+        val warn = Alerts.limits(progress(30_000), progress(30_000, 12_000), period)
+        assertEquals("Продукты: израсходовано 84 % лимита", warn.single().title)
+        // Порог уже пройден — повторно не предупреждаем, пока лимит не превышен.
+        assertTrue(Alerts.limits(progress(42_000), progress(42_000, 3_000), period).isEmpty())
+        val over = Alerts.limits(progress(45_000), progress(45_000, 9_000), period)
+        assertEquals("Продукты: лимит превышен", over.single().title)
+        // Категории без лимита не шумят.
+        assertTrue(Alerts.limits(emptyList(), Budget.progress(emptyMap(), listOf(spend("z", "2026-11-26", 99_000, Category.ONLINE)), period, today), period).isEmpty())
+    }
+}

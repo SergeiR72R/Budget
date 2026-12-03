@@ -22,10 +22,13 @@ import family.budget.app.ui.AppRoot
 import family.budget.app.ui.BudgetTheme
 import family.budget.app.ui.Tab
 import family.budget.core.Category
+import family.budget.core.CategorySource
 import family.budget.core.DayShift
 import family.budget.core.Period
 import family.budget.core.Planned
 import family.budget.core.Schedule
+import family.budget.core.Transaction
+import family.budget.core.TxSource
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -96,7 +99,7 @@ class ScreensTest {
         compose.onNodeWithText("Календарь").performClick()
         compose.onNodeWithText("Итого за месяц (с сегодняшнего дня)").assertExists()
         shoot("03-calendar")
-        compose.onNodeWithText("Регулярные").performClick()
+        compose.onNodeWithText("Платежи").performClick()
         compose.onNodeWithText("Остаётся на жизнь").assertExists()
         shoot("04-recurring")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Кредитная карта"))
@@ -191,6 +194,65 @@ class ScreensTest {
         shoot("10-settings-sms")
     }
 
+    private fun spend(id: String, date: String, euros: Long, payee: String, category: Category?) =
+        Transaction(id, d(date), -euros * 100, payee, category = category, categorySource = if (category != null) CategorySource.RULE_PAYEE else CategorySource.NONE, confidence = if (category != null) 0.92 else 0.0, source = TxSource.CSV)
+
+    @Test fun budgetLimitsAndCategoryFix() {
+        val journal = listOf(
+            // Текущий период: с 25 ноября.
+            spend("a", "2026-11-26", 180, "REWE Markt 4711", Category.GROCERIES),
+            spend("b", "2026-11-30", 240, "ALDI SUED", Category.GROCERIES),
+            spend("c", "2026-12-02", 150, "KAUFLAND", Category.GROCERIES),
+            spend("d", "2026-12-01", 95, "AMAZON", Category.ONLINE),
+            spend("e", "2026-12-02", 40, "TANKSTELLE NORD", Category.CAR),
+            spend("f", "2026-12-02", 35, "KIOSK AM ECK", null),
+            spend("g", "2026-11-27", 12, "KIOSK AM ECK", null),
+            // Прошлые месяцы — по ним предлагаются лимиты.
+            spend("h", "2026-10-10", 600, "REWE Markt 4711", Category.GROCERIES),
+            spend("i", "2026-11-10", 620, "REWE Markt 4711", Category.GROCERIES),
+            spend("j", "2026-10-20", 150, "AMAZON", Category.ONLINE),
+        )
+        val repo = repository(AppState(
+            planned = plan, transactions = journal.sortedByDescending { it.date }, balanceCents = 175_000, balanceDate = today,
+            limits = mapOf(Category.GROCERIES to 60_000, Category.ONLINE to 20_000, Category.CAR to 4_000),
+        ))
+        compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.BUDGET) } }
+        compose.onNodeWithText("25 ноября – 24 декабря · до зарплаты 22 дн.").assertExists()
+        compose.onNodeWithText("Без категории: 2").assertExists()
+        shoot("12-budget")
+
+        // Правка категории одной операции учит приложение: вторая операция того же получателя меняется сама.
+        compose.onNodeWithText("Без категории: 2").performClick()
+        shoot("13-review")
+        compose.onNodeWithText("35,00", substring = true).performClick()
+        compose.onNodeWithText("Кафе и досуг").performClick()
+        val fixed = repo.state.value.transactions.filter { it.payee == "KIOSK AM ECK" }
+        assertEquals(listOf(Category.LEISURE, Category.LEISURE), fixed.map { it.category })
+        assertEquals(CategorySource.USER, fixed.first { it.id == "f" }.categorySource)
+        assertEquals(CategorySource.LEARNED, fixed.first { it.id == "g" }.categorySource)
+        compose.onNodeWithText("Назад").performClick()
+        compose.onNodeWithText("Без категории", substring = true).assertDoesNotExist()
+
+        // Недостающие лимиты заполняются по регулярным платежам и истории; заданные вручную не меняются.
+        compose.onNodeWithText("Заполнить лимиты по истории").performClick()
+        val limits = repo.state.value.limits
+        assertEquals(60_000, limits[Category.GROCERIES])
+        assertEquals(90_000 + 6_900, limits[Category.HOUSING]) // аренда и электричество за период
+        assertEquals(25_000 + 27_500, limits[Category.LOANS]) // кредит и платёж по карте — отдельно от онлайн-покупок
+        assertEquals(20_000, limits[Category.ONLINE])
+        compose.onNodeWithText("Заполнить лимиты по истории").assertDoesNotExist()
+        compose.onNodeWithText("впереди регулярные списания 69,00\u00a0€", substring = true).assertExists()
+        shoot("14-budget-filled")
+
+        // Лимит категории меняется со страницы категории.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Онлайн-покупки"))
+        compose.onNodeWithText("Онлайн-покупки").performClick()
+        compose.onNodeWithText("Лимит 200,00\u00a0€ · изменить").performClick()
+        compose.onNodeWithText("Сумма, €").performTextReplacement("150")
+        compose.onNodeWithText("Сохранить").performClick()
+        assertEquals(15_000, repo.state.value.limits[Category.ONLINE])
+    }
+
     @Test fun smsPermissionIsAskedFirst() {
         val repo = repository()
         compose.setContent { BudgetTheme { AppRoot(repo, today, Tab.SETTINGS) } }
@@ -267,7 +329,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("build/outputs/private/real-home.png")
         compose.onNodeWithText("Календарь").performClick()
         compose.onRoot().captureRoboImage("build/outputs/private/real-calendar.png")
-        compose.onNodeWithText("Регулярные").performClick()
+        compose.onNodeWithText("Платежи").performClick()
         compose.onRoot().captureRoboImage("build/outputs/private/real-recurring.png")
     }
 }

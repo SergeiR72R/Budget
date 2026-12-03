@@ -84,7 +84,7 @@ fun SettingsScreen(
             title = { Text("Импорт выписки") },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { message = null; if (hasSuggestions) onImported() }) { Text(if (hasSuggestions) "К регулярным" else "Понятно") }
+                TextButton(onClick = { message = null; if (hasSuggestions) onImported() }) { Text(if (hasSuggestions) "К платежам" else "Понятно") }
             },
         )
     }
@@ -93,7 +93,7 @@ fun SettingsScreen(
         Text("Настройки", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
         Setting("Остаток на счёте", state.balanceDate?.let { "${Money.format(state.balanceCents)} на ${it.format(dayMonth)}" } ?: "Не задан") { editBalance = true }
         Setting("Подушка", "${Money.format(state.bufferCents)} — прогноз предупреждает, если остаток опустится ниже") { editBuffer = true }
-        Setting("Доходы: зарплата, Kindergeld, пособие", "Сумма, день и дата первой выплаты меняются на вкладке «Регулярные»", onClick = onImported)
+        Setting("Доходы: зарплата, Kindergeld, пособие", "Сумма, день и дата первой выплаты меняются на вкладке «Платежи»", onClick = onImported)
 
         SmsSection(state, importSms)
 
@@ -108,7 +108,7 @@ fun SettingsScreen(
         val needReview = state.transactions.count { it.isExpense && it.needsReview }
         Text("Операций в журнале: ${state.transactions.size}" + if (needReview > 0) " · без уверенной категории: $needReview" else "", style = MaterialTheme.typography.bodyMedium)
         Text(
-            "Дальше по плану: лимиты по категориям, ИИ-анализ и общий бюджет на двух телефонах.",
+            "Дальше по плану: ИИ-анализ и общий бюджет на двух телефонах.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 16.dp),
         )
     }

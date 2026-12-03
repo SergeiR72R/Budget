@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -26,8 +27,9 @@ import java.time.LocalDate
 
 enum class Tab(val title: String, val icon: ImageVector) {
     HOME("Главная", Icons.Filled.Home),
+    BUDGET("Бюджет", Icons.Filled.ShoppingCart),
     CALENDAR("Календарь", Icons.Filled.DateRange),
-    RECURRING("Регулярные", Icons.AutoMirrored.Filled.List),
+    RECURRING("Платежи", Icons.AutoMirrored.Filled.List),
     SETTINGS("Настройки", Icons.Filled.Settings),
 }
 
@@ -77,6 +79,12 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetBalance = { repository.setBalance(it, today) },
                 onMarkSettled = repository::markSettled,
                 onOpenImport = { tab = Tab.SETTINGS },
+            )
+            Tab.BUDGET -> BudgetScreen(
+                state, repository.period(state, today), remember(state, today) { repository.progress(state, today) }, today, padding,
+                onSetLimit = repository::setLimit,
+                onFillLimits = { repository.fillLimits(today) },
+                onSetCategory = repository::setCategory,
             )
             Tab.CALENDAR -> CalendarScreen(forecast, padding)
             Tab.RECURRING -> RecurringScreen(

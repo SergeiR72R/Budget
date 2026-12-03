@@ -55,6 +55,33 @@ object Alerts {
         return out
     }
 
+    /**
+     * Лимиты по категориям: предупреждаем один раз, когда категория перешла порог 80 % (или траты идут
+     * быстрее лимита) и ещё раз — когда лимит превышен. [before] и [after] — состояние до и после новых операций.
+     */
+    fun limits(before: List<LimitProgress>, after: List<LimitProgress>, period: BudgetPeriod): List<Alert> =
+        after.filter { it.limitCents > 0 }.mapNotNull { now ->
+            val was = before.firstOrNull { it.category == now.category && it.limitCents > 0 }?.status ?: LimitStatus.OK
+            if (now.status <= was) return@mapNotNull null
+            val name = now.category.title
+            val limit = Money.format(now.limitCents)
+            when (now.status) {
+                LimitStatus.OVER -> Alert(
+                    "limit-${now.category.name}-over-${period.start}", "$name: лимит превышен",
+                    "Потрачено ${Money.format(now.spentCents)} из $limit. До конца периода ${now.daysLeft} дн.", urgent = true,
+                )
+                LimitStatus.WARNING -> {
+                    val percent = now.spentCents * 100 / now.limitCents
+                    val title = if (percent >= Budget.WARNING_PERCENT) "$name: израсходовано $percent % лимита" else "$name: траты идут быстрее лимита"
+                    Alert(
+                        "limit-${now.category.name}-warn-${period.start}", title,
+                        "Осталось ${Money.format(now.remainingCents)} из $limit на ${now.daysLeft} дн. — это ${Money.format(now.perDayLeftCents)} в день.", urgent = true,
+                    )
+                }
+                LimitStatus.OK -> null
+            }
+        }
+
     private fun shortfall(f: Forecast): Alert {
         val day = f.firstBelowBuffer?.date
         val whenText = if (day == null) "" else " ${day.dayOfMonth}.${"%02d".format(day.monthValue)} остаток опустится ниже подушки ${Money.format(f.bufferCents)}."

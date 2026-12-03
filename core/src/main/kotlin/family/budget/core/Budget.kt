@@ -75,4 +75,54 @@ object Budget {
             LimitProgress(c, limits[c] ?: 0, s, daysLeft, projected)
         }.sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
     }
+
+    /** Главное поступление — самое крупное из активных; по нему считается бюджетный период. */
+    fun mainIncome(planned: List<Planned>): Planned? = planned.filter { it.active && it.isIncome }.maxByOrNull { it.amountCents }
+
+    fun period(planned: List<Planned>, today: LocalDate): BudgetPeriod =
+        mainIncome(planned)?.let { BudgetPeriod.around(today, it.schedule) }
+            ?: BudgetPeriod(today.withDayOfMonth(1), today.withDayOfMonth(1).plusMonths(1))
+
+    /**
+     * Регулярные списания категории, приходящиеся на период, — обязательная часть лимита.
+     * [settled] — ключи уже прошедших платежей: они в сумму не входят.
+     */
+    fun plannedByCategory(planned: List<Planned>, period: BudgetPeriod, settled: Set<String> = emptySet()): Map<Category, Long> =
+        planned.filter { !it.isIncome && it.category.isSpending }
+            .groupBy { it.category }
+            .mapValues { (_, list) ->
+                list.sumOf { p ->
+                    p.occurrences(period.start, period.endExclusive.minusDays(1)).count { ForecastEngine.key(p.id, it) !in settled } * kotlin.math.abs(p.amountCents)
+                }
+            }
+            .filterValues { it > 0 }
+
+    fun plannedIncome(planned: List<Planned>, period: BudgetPeriod): Long =
+        planned.filter { it.isIncome }.sumOf { p -> p.occurrences(period.start, period.endExclusive.minusDays(1)).size * p.amountCents }
+
+    const val HISTORY_MONTHS = 3L
+
+    /**
+     * Предложение лимитов: обязательная часть (регулярные списания категории за период) плюс средние
+     * нерегулярные траты за последние месяцы. Если в сумме выходит больше дохода, нерегулярная часть
+     * урезается пропорционально, чтобы план сходился с доходом.
+     */
+    fun suggestLimits(planned: List<Planned>, txs: List<Transaction>, period: BudgetPeriod, incomeCents: Long = plannedIncome(planned, period)): Map<Category, Long> {
+        val fixed = plannedByCategory(planned, period)
+        val from = period.start.minusMonths(HISTORY_MONTHS)
+        val history = txs.filter { it.plannedId == null && it.date >= from && it.date < period.start }
+        val months = history.minOfOrNull { it.date }?.let { ((ChronoUnit.DAYS.between(it, period.start) + 29) / 30).coerceIn(1, HISTORY_MONTHS) } ?: 1
+        var flexible = spentByCategory(history, BudgetPeriod(from, period.start))
+            .mapValues { (_, v) -> roundUp(v / months, 1_000) }
+            .filterValues { it > 0 }
+        val fixedTotal = fixed.values.sum()
+        val flexibleTotal = flexible.values.sum()
+        if (incomeCents > 0 && flexibleTotal > 0 && fixedTotal + flexibleTotal > incomeCents) {
+            val available = (incomeCents - fixedTotal).coerceAtLeast(0)
+            flexible = flexible.mapValues { (_, v) -> v * available / flexibleTotal / 500 * 500 }
+        }
+        return (fixed.keys + flexible.keys).associateWith { (fixed[it] ?: 0) + (flexible[it] ?: 0) }.filterValues { it > 0 }
+    }
+
+    private fun roundUp(value: Long, step: Long): Long = (value + step - 1) / step * step
 }

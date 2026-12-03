@@ -82,7 +82,7 @@ fun HomeScreen(
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("С чего начать", style = MaterialTheme.typography.titleMedium)
-                        Text("1. Введите текущий остаток на счёте.\n2. Импортируйте выписку Sparkasse (CSV) — приложение само найдёт зарплату и регулярные списания.\n3. Подтвердите найденное на вкладке «Регулярные».")
+                        Text("1. Введите текущий остаток на счёте.\n2. Импортируйте выписку Sparkasse (CSV) — приложение само найдёт зарплату и регулярные списания.\n3. Подтвердите найденное на вкладке «Платежи».")
                         Button(onClick = onOpenImport) { Text("Импортировать выписку") }
                     }
                 }

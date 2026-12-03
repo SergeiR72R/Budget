@@ -1,12 +1,16 @@
 package family.budget.app.data
 
+import family.budget.core.Budget
+import family.budget.core.BudgetPeriod
 import family.budget.core.Categorizer
 import family.budget.core.Category
+import family.budget.core.CategorySource
 import family.budget.core.CsvParser
 import family.budget.core.DayShift
 import family.budget.core.Forecast
 import family.budget.core.ForecastEngine
 import family.budget.core.Ledger
+import family.budget.core.LimitProgress
 import family.budget.core.Matcher
 import family.budget.core.Period
 import family.budget.core.Planned
@@ -66,6 +70,43 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
 
     fun setBalance(cents: Long, today: LocalDate, nowMillis: Long = System.currentTimeMillis()) =
         update { it.copy(balanceCents = cents, balanceDate = today, balanceMillis = nowMillis) }
+    fun period(state: AppState, today: LocalDate): BudgetPeriod = Budget.period(state.planned, today)
+
+    fun progress(state: AppState, today: LocalDate): List<LimitProgress> =
+        Budget.progress(state.limits, state.transactions, period(state, today), today)
+
+    /** Лимит категории на бюджетный период; 0 убирает лимит. */
+    fun setLimit(category: Category, cents: Long) = update {
+        it.copy(limits = if (cents > 0) it.limits + (category to cents) else it.limits - category)
+    }
+
+    /** Заполнить недостающие лимиты по регулярным платежам и истории трат. Заданные вручную не трогаем. */
+    fun fillLimits(today: LocalDate) = update { s ->
+        val suggested = Budget.suggestLimits(s.planned, s.transactions, period(s, today))
+        s.copy(limits = suggested + s.limits)
+    }
+
+    /**
+     * Пользователь поправил категорию: запоминаем её для получателя и применяем к остальным его операциям,
+     * кроме тех, что уже поправлены вручную или привязаны к регулярному платежу.
+     */
+    fun setCategory(txId: String, category: Category) = update { s ->
+        val target = s.transactions.firstOrNull { it.id == txId } ?: return@update s
+        val key = Categorizer.payeeKey(target.payee)
+        val learned = if (key.isEmpty()) s.learned else s.learned + (key to category)
+        val categorizer = Categorizer(learned)
+        s.copy(
+            learned = learned,
+            transactions = s.transactions.map { tx ->
+                when {
+                    tx.id == txId -> tx.copy(category = category, categorySource = CategorySource.USER, confidence = 1.0)
+                    key.isNotEmpty() && Matcher.samePayee(tx.payee, target.payee) -> categorizer.apply(tx)
+                    else -> tx
+                }
+            },
+        )
+    }
+
     fun setBuffer(cents: Long) = update { it.copy(bufferCents = cents.coerceAtLeast(0)) }
     fun markSettled(key: String) = update { it.copy(manualSettled = it.manualSettled + key) }
 
@@ -143,7 +184,7 @@ class Repository(private val file: File, today: LocalDate = LocalDate.now()) {
     companion object {
         const val BENEFIT_ID = "benefit"
 
-        /** Пособие заведено заранее: сумму, день и дату первой выплаты можно поправить в «Регулярных». */
+        /** Пособие заведено заранее: сумму, день и дату первой выплаты можно поправить на вкладке «Платежи». */
         fun defaultBenefit(today: LocalDate) = Planned(
             id = BENEFIT_ID,
             name = "Пособие",

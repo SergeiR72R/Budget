@@ -44,11 +44,13 @@ object SmsInbox {
     fun handle(context: Context, messages: List<BankSms>, notify: Boolean): SmsSummary {
         val repository = (context.applicationContext as BudgetApp).repository
         val today = LocalDate.now()
-        val before = repository.forecast(repository.state.value, today)
+        val old = repository.state.value
         val summary = repository.importSms(messages)
         if (notify && summary.newTransactions.isNotEmpty()) {
-            val after = repository.forecast(repository.state.value, today)
-            Notifier.show(context, Alerts.afterOperations(before, after, summary.newTransactions))
+            val now = repository.state.value
+            val status = Alerts.afterOperations(repository.forecast(old, today), repository.forecast(now, today), summary.newTransactions)
+            val limits = Alerts.limits(repository.progress(old, today), repository.progress(now, today), repository.period(now, today))
+            Notifier.show(context, status + limits)
         }
         return summary
     }
