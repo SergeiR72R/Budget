@@ -27,6 +27,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import family.budget.core.Category
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import family.budget.core.Money
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -44,6 +50,38 @@ fun LocalDate.relative(today: LocalDate): String = when (this) {
     today.plusDays(1) -> "завтра"
     today.minusDays(1) -> "вчера"
     else -> format(dayMonthWeekday)
+}
+
+/** Значок категории: по нему строка узнаётся раньше, чем читается название. */
+val Category.emoji: String
+    get() = when (this) {
+        Category.HOUSING -> "🏠"
+        Category.LOANS -> "💳"
+        Category.INSURANCE -> "🛡️"
+        Category.CHILD -> "🧒"
+        Category.TELECOM -> "📱"
+        Category.GROCERIES -> "🛒"
+        Category.DRUGSTORE -> "💊"
+        Category.CAR -> "🚗"
+        Category.TRANSPORT -> "🚌"
+        Category.ONLINE -> "📦"
+        Category.HOME_CLOTHES -> "👕"
+        Category.SUBSCRIPTIONS -> "🔁"
+        Category.LEISURE -> "☕"
+        Category.TRAVEL -> "✈️"
+        Category.CASH -> "💶"
+        Category.FEES -> "🏦"
+        Category.OTHER -> "🧾"
+        Category.TRANSFER -> "↔️"
+        Category.INCOME -> "💰"
+    }
+
+@Composable
+fun CategoryBadge(category: Category?, modifier: Modifier = Modifier) {
+    Box(
+        modifier.padding(end = 12.dp).size(40.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Text(category?.emoji ?: "❔", fontSize = 18.sp) }
 }
 
 @Composable

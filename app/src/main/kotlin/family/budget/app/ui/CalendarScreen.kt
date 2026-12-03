@@ -40,7 +40,7 @@ import java.time.YearMonth
 
 /** Календарь списаний: месяц сеткой, под ней — операции выбранного дня и прогноз остатка на конец дня. */
 @Composable
-fun CalendarScreen(forecast: Forecast, padding: PaddingValues) {
+fun CalendarScreen(forecast: Forecast, padding: PaddingValues, balanceKnown: Boolean = true) {
     val today = forecast.today
     val byDate = remember(forecast) { forecast.days.associateBy { it.date } }
     val lastMonth = YearMonth.from(forecast.days.last().date)
@@ -65,7 +65,7 @@ fun CalendarScreen(forecast: Forecast, padding: PaddingValues) {
             Row(Modifier.fillMaxWidth()) {
                 week.forEach { date ->
                     Box(Modifier.weight(1f).aspectRatio(1f).padding(2.dp)) {
-                        if (date != null) DayCell(date, byDate[date], forecast.bufferCents, date == selected, date == today) { selected = date }
+                        if (date != null) DayCell(date, byDate[date], if (balanceKnown) forecast.bufferCents else Long.MIN_VALUE, date == selected, date == today) { selected = date }
                     }
                 }
                 repeat(7 - week.size) { Box(Modifier.weight(1f)) }
@@ -77,12 +77,14 @@ fun CalendarScreen(forecast: Forecast, padding: PaddingValues) {
         if (day == null) {
             Text(if (selected < today) "Прошедший день" else "Вне горизонта прогноза", color = MaterialTheme.colorScheme.outline)
         } else {
-            Text(
-                "Остаток на конец дня: ${Money.format(day.balanceCents)}",
-                color = if (day.balanceCents < forecast.bufferCents) danger else MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-            )
-            if (day.balanceCents < forecast.bufferCents) {
+            if (balanceKnown) {
+                Text(
+                    "Остаток на конец дня: ${Money.format(day.balanceCents)}",
+                    color = if (day.balanceCents < forecast.bufferCents) danger else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (balanceKnown && day.balanceCents < forecast.bufferCents) {
                 Text("Ниже подушки ${Money.format(forecast.bufferCents)} на ${Money.format(forecast.bufferCents - day.balanceCents)}", style = MaterialTheme.typography.bodySmall, color = danger)
             }
             if (day.events.isEmpty()) Text("Регулярных операций нет", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 8.dp))

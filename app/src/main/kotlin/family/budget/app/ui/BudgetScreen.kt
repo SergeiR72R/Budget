@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -171,7 +172,7 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
     }
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(p.category.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text("${p.category.emoji}  ${p.category.title}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(if (hasLimit) "${Money.format(p.spentCents)} из ${Money.format(p.limitCents)}" else Money.format(p.spentCents), style = MaterialTheme.typography.bodyLarge)
         }
         if (hasLimit) {
@@ -219,9 +220,10 @@ private fun Operations(
             )
         }
         items(list, key = { it.id }) { tx ->
-            Row(Modifier.fillMaxWidth().clickable { onPick(tx) }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().clickable { onPick(tx) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CategoryBadge(tx.category)
                 Column(Modifier.weight(1f)) {
-                    Text(tx.payee.ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                    Text(tx.payee.substringBefore('/').ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                     val label = tx.category?.title ?: "категория не определена"
                     Text(
                         "${tx.date.relative(today)} · $label",
@@ -243,14 +245,14 @@ private fun CategoryChooser(tx: Transaction, padding: PaddingValues, onDismiss: 
     LazyColumn(Modifier.padding(padding).padding(horizontal = 16.dp)) {
         item {
             Text("Категория", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-            Text("${tx.payee} · ${Money.format(tx.amountCents, withSign = true)}", style = MaterialTheme.typography.bodyLarge)
+            Text("${tx.payee.substringBefore('/')} · ${Money.format(tx.amountCents, withSign = true)}", style = MaterialTheme.typography.bodyLarge)
             Text("Выбор запомнится для этого получателя.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
             OutlinedButton(onClick = onDismiss, modifier = Modifier.padding(vertical = 8.dp)) { Text("Отмена") }
         }
         items(options, key = { it.name }) { option ->
             val current = option == tx.category
             Text(
-                (if (option == Category.TRANSFER) "Перевод — не считать расходом" else option.title) + if (current) "  ✓" else "",
+                option.emoji + "  " + (if (option == Category.TRANSFER) "Перевод — не считать расходом" else option.title) + if (current) "  ✓" else "",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth().clickable { onPick(option) }.padding(vertical = 14.dp),

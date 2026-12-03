@@ -229,7 +229,7 @@ class ScreensTest {
         compose.onNodeWithText("Без категории: 2").performClick()
         shoot("13-review")
         compose.onNodeWithText("35,00", substring = true).performClick()
-        compose.onNodeWithText("Кафе и досуг").performClick()
+        compose.onNodeWithText("Кафе и досуг", substring = true).performClick()
         val fixed = repo.state.value.transactions.filter { it.payee == "KIOSK AM ECK" }
         assertEquals(listOf(Category.LEISURE, Category.LEISURE), fixed.map { it.category })
         assertEquals(CategorySource.USER, fixed.first { it.id == "f" }.categorySource)
@@ -249,8 +249,8 @@ class ScreensTest {
         shoot("14-budget-filled")
 
         // Лимит категории меняется со страницы категории.
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Онлайн-покупки"))
-        compose.onNodeWithText("Онлайн-покупки").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Онлайн-покупки", substring = true))
+        compose.onNodeWithText("Онлайн-покупки", substring = true).performClick()
         compose.onNodeWithText("Лимит 200,00\u00a0€ · изменить").performClick()
         compose.onNodeWithText("Сумма, €").performTextReplacement("150")
         compose.onNodeWithText("Сохранить").performClick()

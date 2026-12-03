@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -45,10 +47,15 @@ fun HomeScreen(
     onMarkSettled: (String) -> Unit,
     onOpenImport: () -> Unit,
     smsConnected: Boolean = true,
+    onConnectSms: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
-    val upcoming = forecast.days.take(45).flatMap { day -> day.events.map { day.date to it } }.take(10)
+    val upcoming = forecast.days.take(45).flatMap { day -> day.events.map { day.date to it } }.take(UPCOMING)
+    val balanceKnown = state.balanceDate != null
+    // Сегодняшние траты, кроме регулярных платежей: их удобно сравнивать с дневным лимитом.
+    val spentToday = -state.transactions.filter { it.date == today && it.isExpense && it.plannedId == null && it.category?.isSpending != false }.sumOf { it.amountCents }
     val danger = MaterialTheme.colorScheme.error
 
     if (editBalance) {
@@ -70,9 +77,9 @@ fun HomeScreen(
         item {
             Column(Modifier.fillMaxWidth().clickable { editBalance = true }.padding(top = 16.dp)) {
                 Text("Остаток на счёте", style = MaterialTheme.typography.labelLarge)
-                Text(Money.format(state.balanceCents), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Text(if (balanceKnown) Money.format(state.balanceCents) else "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    state.balanceDate?.let { "на ${it.format(dayMonth)} · нажмите, чтобы изменить" } ?: "Не задан — нажмите, чтобы ввести",
+                    state.balanceDate?.let { "на ${it.format(dayMonth)} · нажмите, чтобы поправить" } ?: "Пока не известен",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
@@ -80,11 +87,22 @@ fun HomeScreen(
         }
         if (!smsConnected && !state.isEmpty) {
             item {
-                Card {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("SMS банка не подключены", style = MaterialTheme.typography.titleMedium)
-                        Text("Без них остаток и списания не обновляются сами — их придётся вводить вручную.")
-                        Button(onClick = onOpenImport) { Text("Подключить в настройках") }
+                        Text("Подключите SMS банка", style = MaterialTheme.typography.titleMedium)
+                        Text("Тогда остаток и списания будут обновляться сами. Приложение читает только сообщения Sparkasse.")
+                        Button(onClick = onConnectSms) { Text("Разрешить чтение SMS") }
+                        if (!balanceKnown) TextButton(onClick = { editBalance = true }, contentPadding = PaddingValues(0.dp)) { Text("Или ввести остаток вручную") }
+                    }
+                }
+            }
+        } else if (!balanceKnown && !state.isEmpty) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Ждём первое SMS банка", style = MaterialTheme.typography.titleMedium)
+                        Text("Как только придёт сообщение о списании или поступлении, здесь появится остаток и прогноз.")
+                        TextButton(onClick = { editBalance = true }, contentPadding = PaddingValues(0.dp)) { Text("Ввести остаток вручную") }
                     }
                 }
             }
@@ -100,32 +118,37 @@ fun HomeScreen(
                 }
             }
         }
-        if (state.balanceDate == null) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Text(
-                        "Остаток пока не известен. Прогноз и «можно тратить в день» появятся, как только придёт SMS банка или вы введёте остаток вручную.",
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    )
-                }
-            }
-        } else {
+        if (balanceKnown) {
             item {
                 val short = forecast.shortfallCents > 0
-                Card(colors = CardDefaults.cardColors(containerColor = if (short) danger.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                val tight = !short && forecast.dailyAllowanceCents < TIGHT_DAILY_CENTS
+                val background = when {
+                    short -> danger.copy(alpha = 0.14f)
+                    tight -> Amber.copy(alpha = 0.16f)
+                    else -> MaterialTheme.colorScheme.primaryContainer
+                }
+                Card(colors = CardDefaults.cardColors(containerColor = background)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val untilIncome = forecast.nextMainIncome?.let { "до зарплаты ${it.format(dayMonth)} — ${ChronoUnit.DAYS.between(today, it)} дн." }
                         if (short) {
-                            Text("Не хватает ${Money.format(forecast.shortfallCents)}", style = MaterialTheme.typography.headlineSmall, color = danger, fontWeight = FontWeight.SemiBold)
+                            Text("🔴  Денег не хватает", style = MaterialTheme.typography.labelLarge)
+                            Text("Не хватает ${Money.format(forecast.shortfallCents)}", style = MaterialTheme.typography.headlineMedium, color = danger, fontWeight = FontWeight.SemiBold)
                             forecast.firstBelowBuffer?.let {
-                                Text("${it.date.format(dayMonth)} остаток опустится ниже подушки ${Money.format(forecast.bufferCents)}: денег на регулярные списания не хватит")
+                                Text("${it.date.format(dayMonth)} на счёте останется меньше подушки ${Money.format(forecast.bufferCents)}. Пополните счёт или отложите траты.")
                             }
                         } else {
-                            Text("Можно тратить", style = MaterialTheme.typography.labelLarge)
+                            Text(if (tight) "🟡  Денег впритык" else "🟢  Можно тратить", style = MaterialTheme.typography.labelLarge)
                             Text("${Money.format(forecast.dailyAllowanceCents)} в день", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                            forecast.nextMainIncome?.let {
-                                val days = ChronoUnit.DAYS.between(today, it)
-                                Text("${Money.format(forecast.allowanceUntilIncomeCents)} до поступления ${it.format(dayMonth)} (через $days дн.)")
-                            }
+                            Text(listOfNotNull("Всего ${Money.format(forecast.allowanceUntilIncomeCents)}", untilIncome).joinToString(" "))
+                        }
+                        if (spentToday > 0) {
+                            val over = !short && spentToday > forecast.dailyAllowanceCents
+                            Text(
+                                "Сегодня уже потрачено ${Money.format(spentToday)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (over) danger else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                 }
@@ -156,11 +179,12 @@ fun HomeScreen(
             item { Text("Пока пусто. Добавьте регулярные платежи вручную или импортируйте выписку.", color = MaterialTheme.colorScheme.outline) }
         }
         items(upcoming) { (date, event) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CategoryBadge(event.planned.category)
                 Column(Modifier.weight(1f)) {
-                    Text(event.planned.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(event.planned.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                     val left = event.planned.remaining(event.nominalDate)?.let { " · осталось платежей: $it" }.orEmpty()
-                    val status = if (event.overdue) "ожидалось ${event.nominalDate.format(dayMonth)}" else date.relative(today)
+                    val status = if (event.overdue) "ждали ${event.nominalDate.format(dayMonth)}, в банке пока не видно" else date.relative(today)
                     Text(status + left, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     if (event.overdue) {
                         TextButton(onClick = { onMarkSettled(ForecastEngine.key(event.planned.id, event.nominalDate)) }, contentPadding = PaddingValues(0.dp)) {
@@ -177,12 +201,16 @@ fun HomeScreen(
             }
             HorizontalDivider()
         }
+        if (upcoming.size == UPCOMING) {
+            item { TextButton(onClick = onOpenCalendar, contentPadding = PaddingValues(0.dp)) { Text("Весь календарь списаний") } }
+        }
         if (state.transactions.isNotEmpty()) {
             item { Text("Последние операции", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
             items(state.transactions.take(RECENT_OPERATIONS), key = { it.id }) { tx ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(tx.category)
                     Column(Modifier.weight(1f)) {
-                        Text(tx.payee.ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text(tx.payee.substringBefore('/').ifBlank { "Без названия" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                         val category = tx.category?.title ?: "категория не определена"
                         Text("${tx.date.relative(today)} · $category", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                     }
@@ -201,6 +229,10 @@ fun HomeScreen(
 }
 
 private const val RECENT_OPERATIONS = 8
+private const val UPCOMING = 6
+/** Меньше этого в день — уже «впритык». */
+private const val TIGHT_DAILY_CENTS = 1_000L
+private val Amber = Color(0xFFB26A00)
 
 /** Линия остатка по дням; пунктир — подушка, ниже неё линия красная. */
 @Composable

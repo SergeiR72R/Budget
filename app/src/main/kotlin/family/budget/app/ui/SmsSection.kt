@@ -83,10 +83,10 @@ fun SmsSection(state: AppState, importSms: (List<BankSms>) -> SmsSummary) {
             },
             modifier = Modifier.padding(vertical = 8.dp),
         ) { Text("Разрешить чтение SMS") }
-        if (refused) {
+        run {
             Text(
-                "Android не выдал разрешение. Для приложений, установленных из файла, сначала откройте «О приложении» → меню ⋮ → «Разрешить ограниченные настройки», затем в «Разрешениях» включите SMS.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                "Если Android не показывает запрос или отказывает: откройте «О приложении» → меню ⋮ → «Разрешить ограниченные настройки», затем в «Разрешениях» включите SMS. Так бывает у приложений, установленных из файла.",
+                style = MaterialTheme.typography.bodySmall, color = if (refused) MaterialTheme.colorScheme.error else muted,
             )
             OutlinedButton(
                 onClick = {

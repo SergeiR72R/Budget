@@ -132,15 +132,15 @@ private fun EmptyHint(text: String) = Text(text, color = MaterialTheme.colorSche
 
 @Composable
 private fun PlannedSummary(p: Planned, today: LocalDate, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        CategoryBadge(p.category)
         Column(Modifier.weight(1f)) {
-            Text(p.name, style = MaterialTheme.typography.bodyLarge)
+            Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             val next = p.copy(active = true).occurrences(today, today.plusMonths(13)).firstOrNull()
             val parts = listOfNotNull(
                 p.schedule.period.title,
                 next?.let { "ближайший ${it.format(dayMonth)}" } ?: "завершён",
                 p.remaining(today)?.takeIf { it > 0 }?.let { "осталось платежей: $it" },
-                p.category.title.takeIf { !p.isIncome },
             )
             Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
         }

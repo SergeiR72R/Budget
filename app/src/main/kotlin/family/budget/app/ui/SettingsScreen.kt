@@ -124,10 +124,7 @@ fun SettingsScreen(
         val needReview = state.transactions.count { it.isExpense && it.needsReview }
         Text("Операций в журнале: ${state.transactions.size}" + if (needReview > 0) " · без уверенной категории: $needReview" else "", style = MaterialTheme.typography.bodyMedium)
         if (ai != null && assistant != null) AiSection(state, ai, assistant, today, unknownPayees, onEditKey = { editKey = true })
-        Text(
-            "Дальше по плану: общий бюджет на двух телефонах.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 16.dp),
-        )
+        Text("", Modifier.padding(bottom = 16.dp))
     }
 }
 
