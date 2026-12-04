@@ -381,7 +381,7 @@ private fun OperationDetails(
             color = if (tx.isExpense) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
         )
         Text(tx.payee.substringBefore('/').ifBlank { "Без названия" }, style = MaterialTheme.typography.titleLarge)
-        if (tx.pending) Text("Предварительная операция: банк её ещё не провёл.", style = MaterialTheme.typography.bodySmall, color = Amber)
+        if (tx.pending && tx.altId == null) Text("Предварительная операция: банк её ещё не провёл.", style = MaterialTheme.typography.bodySmall, color = Amber)
 
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             CategoryBadge(tx.category)

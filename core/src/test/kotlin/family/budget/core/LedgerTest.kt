@@ -68,6 +68,55 @@ class LedgerTest {
         assertEquals(1, second.skipped)
     }
 
+    @Test fun twoPurchasesOfTheSameAmountStayTwo() {
+        // Выписка от 1 декабря: покупка в Amazon за 7,99 от 30 ноября ещё предварительная.
+        val statement = Ledger.add(emptyList(), listOf(csv("p1", "2026-11-30", -799, "AMAZON LUXEMBOURG LU", pending = true)), plan).transactions
+        // 4 декабря банк провёл её и прислал SMS — это та же покупка: одна операция в день списания.
+        val booked = Ledger.add(statement, listOf(sms("sms-a-0", "2026-12-04", -799, "AMAZON. U"), sms("sms-a-1", "2026-12-04", -722, "AMAZON. X")), plan)
+        assertEquals(1, booked.merged)
+        assertEquals(2, booked.transactions.size)
+        val amazon = booked.transactions.first { it.amountCents == -799L }
+        assertEquals(d("2026-12-04"), amazon.date)
+        assertEquals(d("2026-11-30"), amazon.purchaseDate)
+        // Ещё одна покупка на 7,99 через день — отдельная операция, а не та же самая.
+        val again = Ledger.add(booked.transactions, listOf(sms("sms-b-0", "2026-12-05", -799, "AMAZON. U")), plan)
+        assertEquals(1, again.added)
+        assertEquals(3, again.transactions.size)
+        assertEquals(2, again.transactions.count { it.amountCents == -799L })
+
+        // Следующая выписка: обе покупки проведены. Подтверждённая SMS строка не теряется и не задваивается.
+        val next = Ledger.add(again.transactions, listOf(
+            csv("b1", "2026-12-04", -799, "AMAZON. NK1U36HA4"),
+            csv("b2", "2026-12-04", -722, "AMAZON. YT4KS2WC5"),
+            csv("b3", "2026-12-07", -799, "AMAZON. ZZ9KQ1"),
+        ), plan)
+        assertEquals(3, next.merged)
+        assertEquals(0, next.added)
+        assertEquals(3, next.transactions.size)
+        assertTrue(next.transactions.none { it.pending })
+        assertEquals(setOf("sms-a-0", "sms-a-1", "sms-b-0"), next.transactions.mapTo(HashSet()) { it.id })
+    }
+
+    @Test fun oldMergeOfPendingLineIsUndoneAndRedone() {
+        // Так склеивала версия 0.19: SMS от 4 декабря осталась на 30 ноября, без дня покупки.
+        val old = csv("p1", "2026-11-30", -799, "AMAZON LUXEMBOURG LU", pending = true)
+            .copy(id = "sms-a-0", altId = "p1", balanceAfterCents = 155_319, category = Category.ONLINE, categorySource = CategorySource.USER)
+        val fixed = Ledger.unmergeOldPending(listOf(old)).single()
+        assertEquals("p1", fixed.id)
+        assertNull(fixed.altId)
+        assertEquals(Category.ONLINE, fixed.category)
+        // При открытии приложение дочитывает SMS — и склеивает уже правильно.
+        val again = Ledger.add(listOf(fixed), listOf(sms("sms-a-0", "2026-12-04", -799, "AMAZON. U"), sms("sms-a-1", "2026-12-04", -722, "AMAZON. X")), plan).transactions
+        assertEquals(2, again.size)
+        val amazon = again.first { it.id == "sms-a-0" }
+        assertEquals(d("2026-12-04"), amazon.date)
+        assertEquals(Category.ONLINE, amazon.category)
+        // Новая склейка второй раз не расклеивается; склейка в тот же день — тоже.
+        assertEquals(again, Ledger.unmergeOldPending(again))
+        val sameDay = Ledger.add(listOf(csv("p2", "2026-12-04", -500, "ALDI", pending = true)), listOf(sms("sms-c-0", "2026-12-04", -500, "ALDI SE U")), plan).transactions
+        assertEquals(sameDay, Ledger.unmergeOldPending(sameDay))
+    }
+
     @Test fun relinkAfterPlanChanges() {
         val txs = Ledger.add(emptyList(), listOf(
             csv("c1", "2026-11-27", -90_000, "Max Vermieter", TxType.TRANSFER),

@@ -70,7 +70,8 @@ class Repository(
     private fun settle(s: AppState): AppState {
         val main = Budget.mainIncome(s.planned)
         val planned = s.planned.map { p -> if (p.afterIncome != null) p else p.copy(afterIncome = Ledger.paidAfterIncome(p, main, s.transactions)) }
-        return if (planned == s.planned) s else s.copy(planned = planned)
+        val transactions = Ledger.unmergeOldPending(s.transactions)
+        return if (planned == s.planned && transactions == s.transactions) s else s.copy(planned = planned, transactions = transactions)
     }
 
     @Synchronized

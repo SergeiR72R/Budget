@@ -37,8 +37,16 @@ object Ledger {
     ): ImportResult {
         // Предварительные («vorgemerkt») строки прошлой выписки в новой приходят уже проведёнными, с другими
         // датой и названием, поэтому при импорте выписки старые предварительные строки заменяются целиком.
+        // Предварительная строка, уже подтверждённая SMS, не пропадает: от неё остаётся операция из SMS,
+        // и новая выписка склеивается с ней заново — с категорией, привязкой к плану и днём списания.
         val replacesPending = incoming.any { it.source == TxSource.CSV }
-        val list = existing.filterNot { replacesPending && it.pending && it.source == TxSource.CSV }.toMutableList()
+        val list = existing.mapNotNull { tx ->
+            when {
+                !replacesPending || !tx.pending || tx.source != TxSource.CSV -> tx
+                tx.altId != null -> tx.copy(source = if (tx.id.startsWith("sms-")) TxSource.SMS else TxSource.MANUAL, altId = null, pending = false)
+                else -> null
+            }
+        }.toMutableList()
         val ids = list.flatMapTo(HashSet()) { listOfNotNull(it.id, it.altId) }
         val settled = list.mapNotNullTo(HashSet()) { it.settledKey }
         var added = 0
@@ -74,6 +82,17 @@ object Ledger {
             } else tx
             link(clean, planned, settled).also { linked -> linked.settledKey?.let { settled += it } }
         }.sortedByDescending { it.date }
+    }
+
+    /**
+     * Исправление склеек, сделанных до версии 0.20: SMS о проведённой покупке склеивалась с предварительной
+     * строкой выписки и оставалась на дне покупки, а вторая такая же покупка могла пропасть в уже склеенной строке.
+     * Такие строки снова становятся строками выписки; SMS приложение дочитает при открытии и склеит заново.
+     */
+    fun unmergeOldPending(transactions: List<Transaction>): List<Transaction> = transactions.map { tx ->
+        if (tx.source == TxSource.CSV && tx.pending && tx.altId != null && tx.purchaseDate == null) {
+            tx.copy(id = tx.altId, altId = null, balanceAfterCents = null)
+        } else tx
     }
 
     fun settledKeys(transactions: List<Transaction>): Set<String> = transactions.mapNotNullTo(HashSet()) { it.settledKey }
