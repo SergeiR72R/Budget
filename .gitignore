@@ -14,3 +14,11 @@ captures/
 *.CSV
 secrets.properties
 google-services.json
+
+# Ключи подписи хранятся вне репозитория
+*.keystore
+*.jks
+
+# Личные предустановки: попадают только в собственную сборку, не в репозиторий
+app/src/main/assets/preset.json
+app/src/test/kotlin/family/budget/app/local/
