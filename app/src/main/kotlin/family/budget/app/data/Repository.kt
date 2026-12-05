@@ -1,13 +1,17 @@
 package family.budget.app.data
 
+import family.budget.core.AiPrompts
+import family.budget.core.AiReport
 import family.budget.core.Budget
 import family.budget.core.BudgetPeriod
 import family.budget.core.Categorizer
 import family.budget.core.Category
 import family.budget.core.CategorySource
 import family.budget.core.CsvParser
+import family.budget.core.DailyInsight
 import family.budget.core.DayShift
 import family.budget.core.Forecast
+import family.budget.core.Insights
 import family.budget.core.ForecastEngine
 import family.budget.core.Ledger
 import family.budget.core.LimitProgress
@@ -31,6 +35,9 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 /** Сообщение банка: текст, время получения и отправитель. */
+/** Какой запрос собрать для модели: совет на сегодня, разбор периода или свой вопрос. */
+enum class PromptKind { DAILY, PERIOD, QUESTION }
+
 data class BankSms(val body: String, val timeMillis: Long, val sender: String? = null)
 
 data class SmsSummary(val messages: Int, val added: Int, val merged: Int, val skipped: Int, val newTransactions: List<Transaction> = emptyList())
@@ -105,7 +112,11 @@ class Repository(
     fun progress(state: AppState, today: LocalDate): List<LimitProgress> {
         val period = period(state, today)
         val planned = Budget.plannedByCategory(state.planned, period)
-        val progress = Budget.progress(state.limits, state.transactions, period, today, planned, Budget.habit(state.transactions, today)?.largeCents ?: Long.MAX_VALUE)
+        val progress = Budget.progress(
+            state.limits, state.transactions, period, today, planned,
+            Budget.habit(state.transactions, today)?.largeCents ?: Long.MAX_VALUE,
+            Insights.expectedRest(state.planned, state.transactions, today),
+        )
         return Budget.fit(progress, spendable(state, today, progress)).sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
     }
 
@@ -189,6 +200,34 @@ class Repository(
     }
 
     fun setAiReport(text: String, today: LocalDate) = update { it.copy(aiReport = text, aiReportDate = today) }
+    fun setAiDaily(text: String, today: LocalDate) = update { it.copy(aiDaily = text, aiDailyDate = today) }
+    fun setAiDailyOff(off: Boolean) = update { it.copy(aiDailyOff = off) }
+
+    /** Утренний разбор динамики трат; null — истории меньше трёх полных периодов. */
+    fun insight(state: AppState, today: LocalDate): DailyInsight? {
+        val fixed = Budget.plannedByCategory(state.planned, period(state, today))
+        return Insights.daily(state.planned, state.transactions, today, state.limits, if (state.balanceDate != null) forecast(state, today) else null, fixed)
+    }
+
+    /**
+     * Готовый запрос для любой модели — всегда из данных на эту минуту. [question] задан — запрос со своим
+     * вопросом. null — истории пока мало, и сравнивать траты не с чем.
+     */
+    fun prompt(kind: PromptKind, state: AppState, today: LocalDate, question: String = ""): String? {
+        val forecast = if (state.balanceDate != null) forecast(state, today) else null
+        val period = period(state, today)
+        val insight = insight(state, today)
+        if (insight == null) {
+            // Без истории остаётся прежний разбор периода — по лимитам и прогнозу.
+            if (kind != PromptKind.PERIOD) return null
+            return AiReport.buildPrompt(period, forecast(state, today), progress(state, today), Budget.plannedByCategory(state.planned, period), Budget.plannedIncome(state.planned, period))
+        }
+        return when (kind) {
+            PromptKind.DAILY -> AiPrompts.daily(insight, forecast)
+            PromptKind.PERIOD -> AiPrompts.period(insight, forecast, Budget.plannedIncome(state.planned, period), Budget.plannedByCategory(state.planned, period).values.sum())
+            PromptKind.QUESTION -> AiPrompts.question(insight, forecast, question)
+        }
+    }
 
     fun setBuffer(cents: Long) = update { it.copy(bufferCents = cents.coerceAtLeast(0)) }
     fun markSettled(key: String) = update { it.copy(manualSettled = it.manualSettled + key) }
@@ -256,7 +295,9 @@ class Repository(
         fun day(sms: BankSms): LocalDate = Instant.ofEpochMilli(sms.timeMillis).atZone(zone).toLocalDate()
         var summary = SmsSummary(bank.size, 0, 0, 0)
         update { s ->
-            val incoming = bank.flatMap { sms -> SmsParser.toTransactions(sms.body, day(sms), SmsParser.messageId(sms.body, day(sms))) }
+            // Дни, уже покрытые выпиской, сверять по остаткам не нужно: там перечислено всё.
+            val covered = s.transactions.filter { it.source == TxSource.CSV && !it.pending }.maxOfOrNull { it.date }
+            val incoming = SmsParser.chain(bank.map { it.body to day(it) }, restAfter = covered)
             val known = s.transactions.flatMapTo(HashSet()) { listOfNotNull(it.id, it.altId) }
             val result = Ledger.add(s.transactions, incoming, s.planned, Categorizer(s.learned))
             val incomingIds = incoming.mapTo(HashSet()) { it.id }

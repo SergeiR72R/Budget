@@ -22,7 +22,9 @@ class SmsReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                SmsInbox.handle(context.applicationContext, messages, notify = true)
+                // Прошлые сообщения нужны для сверки остатков: по ней видно, сколько банк не перечислил за «...».
+                val earlier = SmsInbox.read(context.applicationContext, SmsInbox.RECENT_DAYS)
+                SmsInbox.handle(context.applicationContext, earlier + messages, notify = true)
             } finally {
                 pending.finish()
             }

@@ -21,6 +21,13 @@ object Money {
         return parseGerman(normalized)
     }
 
+    /** Для разборов и сводок, где центы только мешают: 190317 -> "1 903 €". */
+    fun round(cents: Long): String {
+        val euros = (abs(cents) + 50) / 100
+        val text = euros.toString().reversed().chunked(3).joinToString("\u00a0").reversed()
+        return (if (cents < 0 && euros > 0) "−" else "") + text + "\u00a0€"
+    }
+
     /** 190317 -> "1 903,17 €" */
     fun format(cents: Long, withSign: Boolean = false): String {
         val a = abs(cents)

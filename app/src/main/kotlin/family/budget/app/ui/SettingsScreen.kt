@@ -53,6 +53,7 @@ fun SettingsScreen(
     onImported: () -> Unit,
     sync: SyncEngine? = null,
     smsElsewhere: Boolean = false,
+    onSetAutoAdvice: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -132,7 +133,7 @@ fun SettingsScreen(
         }
         val needReview = state.transactions.count { it.isExpense && it.needsReview }
         Text("Операций в журнале: ${state.transactions.size}" + if (needReview > 0) " · без уверенной категории: $needReview" else "", style = MaterialTheme.typography.bodyMedium)
-        if (ai != null && assistant != null) AiSection(state, ai, assistant, today, unknownPayees, onEditKey = { editKey = true })
+        if (ai != null && assistant != null) AiSection(state, ai, assistant, today, unknownPayees, onEditKey = { editKey = true }, onSetAutoAdvice = onSetAutoAdvice)
         Text("", Modifier.padding(bottom = 16.dp))
     }
 }

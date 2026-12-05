@@ -10,6 +10,7 @@ data class Alert(val id: String, val title: String, val text: String, val urgent
 object Alerts {
     const val STATUS_ID = "status"
     const val SHORTFALL_ID = "shortfall"
+    const val MORNING_ID = "morning"
     /** О списаниях от этой суммы предупреждаем заранее. */
     const val BIG_CHARGE_CENTS = 10_000L
     const val ANNOUNCE_DAYS = 2L
@@ -81,6 +82,14 @@ object Alerts {
                 LimitStatus.OK -> null
             }
         }
+
+    /**
+     * Утренний разбор трат: заголовок — главный вывод, в тексте три важнейших наблюдения и совет ИИ, если он есть.
+     */
+    fun morning(insight: DailyInsight, advice: String = ""): Alert {
+        val text = insight.findings.take(3).joinToString("\n") { it.text } + if (advice.isBlank()) "" else "\n\nСовет ИИ:\n${advice.trim()}"
+        return Alert(MORNING_ID, insight.headline, text, urgent = false)
+    }
 
     private fun shortfall(f: Forecast): Alert {
         val day = f.firstBelowBuffer?.date

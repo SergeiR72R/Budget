@@ -27,6 +27,11 @@ data class AppState(
     /** Последний разбор месяца от ИИ и день, когда он получен. */
     val aiReport: String = "",
     val aiReportDate: LocalDate? = null,
+    /** Утренний совет ИИ к разбору трат и день, когда он получен. */
+    val aiDaily: String = "",
+    val aiDailyDate: LocalDate? = null,
+    /** Не отправлять утренний разбор в ИИ. По умолчанию отправляется каждое утро. */
+    val aiDailyOff: Boolean = false,
     /** Телефон семьи, который читает SMS банка (см. SyncEngine.device); остальным об SMS не напоминаем. */
     val smsDevice: String? = null,
 ) {

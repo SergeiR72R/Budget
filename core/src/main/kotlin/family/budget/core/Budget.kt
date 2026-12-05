@@ -149,6 +149,12 @@ object Budget {
         fixed: Map<Category, Long> = emptyMap(),
         /** Порог крупной разовой покупки (см. [largePurchaseCents]): такие траты засчитываются, но темп не разгоняют. */
         largeCents: Long = Long.MAX_VALUE,
+        /**
+         * Сколько обычно тратится по категориям за оставшиеся дни периода (см. [Insights.expectedRest]).
+         * Если известно, прогноз — «уже потрачено плюс обычный остаток»: после зарплаты траты выше, и равномерное
+         * продление темпа первых дней завышало бы итог. null — истории мало, темп продлевается равномерно.
+         */
+        expectedRest: Map<Category, Long>? = null,
     ): List<LimitProgress> {
         val inPeriod = txs.filter { it.date in period }
         val spent = spentByCategory(inPeriod, period)
@@ -164,7 +170,11 @@ object Budget {
             // Регулярная часть известна заранее, по темпу продлеваем только нерегулярные траты.
             val regular = maxOf(s - v, fixed[c] ?: 0)
             val once = minOf(rare[c] ?: 0, v)
-            val projected = if (elapsed >= MIN_DAYS_FOR_PACE) regular + once + (v - once) * period.totalDays / elapsed else maxOf(s, regular + v)
+            val projected = when {
+                expectedRest != null -> regular + v + (expectedRest[c] ?: 0)
+                elapsed >= MIN_DAYS_FOR_PACE -> regular + once + (v - once) * period.totalDays / elapsed
+                else -> maxOf(s, regular + v)
+            }
             LimitProgress(c, limits[c] ?: 0, s, daysLeft, projected, fixed[c] ?: 0, v)
         }.sortedWith(compareByDescending<LimitProgress> { it.status }.thenByDescending { it.spentCents })
     }

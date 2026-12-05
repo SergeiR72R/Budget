@@ -33,6 +33,9 @@ import family.budget.app.data.AppState
 import family.budget.core.Budget
 import family.budget.core.BudgetPeriod
 import family.budget.core.Category
+import family.budget.core.DailyInsight
+import family.budget.core.Pace
+import family.budget.core.PaceLevel
 import family.budget.core.Ledger
 import family.budget.core.LimitProgress
 import family.budget.core.LimitStatus
@@ -63,6 +66,9 @@ fun BudgetScreen(
     /** Сколько можно потратить до зарплаты сверх регулярных списаний; null — показывать нечего. */
     spendableCents: Long? = null,
     onOpenJournal: () -> Unit = {},
+    /** Сравнение с обычными тратами к этому дню; null — истории пока мало. */
+    insight: DailyInsight? = null,
+    onOpenDynamics: () -> Unit = {},
 ) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
     var category by rememberSaveable { mutableStateOf(Category.OTHER) }
@@ -159,10 +165,21 @@ fun BudgetScreen(
         if (canFill) {
             item { Button(onClick = onFillLimits) { Text("Заполнить лимиты по истории") } }
         }
-        items(withLimit, key = { it.category.name }) { p -> LimitRow(p, ahead[p.category] ?: 0) { category = p.category; sheet = Sheet.CATEGORY } }
+        val usual = insight?.takeIf { !it.closed }?.categories.orEmpty().associateBy { it.category }
+        if (insight != null) {
+            item {
+                Card(Modifier.fillMaxWidth().clickable(onClick = onOpenDynamics)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Динамика трат: ${insight.headline.replaceFirstChar { it.lowercase() }}", style = MaterialTheme.typography.titleSmall)
+                        Text("Нажмите, чтобы сравнить этот период с обычным — в целом и по категориям.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        items(withLimit, key = { it.category.name }) { p -> LimitRow(p, ahead[p.category] ?: 0, usual[p.category]?.pace) { category = p.category; sheet = Sheet.CATEGORY } }
         if (withoutLimit.isNotEmpty()) {
             item { Text("Без лимита", style = MaterialTheme.typography.titleMedium) }
-            items(withoutLimit, key = { "free-" + it.category.name }) { p -> LimitRow(p, 0) { category = p.category; sheet = Sheet.CATEGORY } }
+            items(withoutLimit, key = { "free-" + it.category.name }) { p -> LimitRow(p, 0, usual[p.category]?.pace) { category = p.category; sheet = Sheet.CATEGORY } }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -175,7 +192,7 @@ fun BudgetScreen(
 }
 
 @Composable
-private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
+private fun LimitRow(p: LimitProgress, aheadCents: Long, usual: Pace?, onClick: () -> Unit) {
     val hasLimit = p.limitCents > 0
     val color = when {
         !hasLimit -> MaterialTheme.colorScheme.outline
@@ -200,7 +217,7 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
                 p.status == LimitStatus.OVER -> "Перерасход ${Money.format(-p.remainingCents)}"
                 // Свободные деньги кончились: лимит сжался до уже потраченного.
                 p.reduced && p.remainingCents <= 0 -> "Свободных денег до зарплаты нет — траты лучше отложить"
-                !p.reduced && p.status == LimitStatus.WARNING && p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · при таком темпе выйдет ${Money.format(p.projectedCents)}"
+                !p.reduced && p.status == LimitStatus.WARNING && p.projectedCents > p.limitCents -> "Осталось ${Money.format(p.remainingCents)} · по прогнозу выйдет ${Money.format(p.projectedCents)}"
                 aheadCents > 0 -> "Осталось ${Money.format(p.remainingCents)} · впереди регулярные списания ${Money.format(aheadCents)}"
                 else -> "Осталось ${Money.format(p.remainingCents)} · ${Money.format(p.perDayLeftCents)} в день"
                 // Лимит, заданный в настройках, больше того, что сейчас позволяют деньги: показываем оба, чтобы было видно, откуда цифра.
@@ -208,6 +225,15 @@ private fun LimitRow(p: LimitProgress, aheadCents: Long, onClick: () -> Unit) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = color)
         } else {
             Text("Лимит не задан — нажмите, чтобы задать", style = MaterialTheme.typography.bodySmall, color = color)
+        }
+        // Свободные траты категории против обычных к этому дню периода — без платежей плана и крупных покупок.
+        if (usual != null && (usual.spentCents > 0 || usual.typicalCents > 0)) {
+            val word = when (usual.level) { PaceLevel.ABOVE -> " — выше обычного"; PaceLevel.BELOW -> " — ниже обычного"; PaceLevel.USUAL -> "" }
+            Text(
+                "Свободные траты ${Money.round(usual.spentCents)} · обычно к этому дню ${Money.round(usual.typicalCents)}$word",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (usual.level == PaceLevel.ABOVE) Amber else MaterialTheme.colorScheme.outline,
+            )
         }
     }
 }

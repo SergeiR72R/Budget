@@ -99,6 +99,9 @@ object Json {
         .put("dismissed", JSONArray(s.dismissedSuggestions))
         .put("aiReport", s.aiReport)
         .putOpt("aiReportDate", s.aiReportDate)
+        .put("aiDaily", s.aiDaily)
+        .putOpt("aiDailyDate", s.aiDailyDate)
+        .put("aiDailyOff", s.aiDailyOff)
         .putOpt("smsDevice", s.smsDevice)
 
     fun state(o: JSONObject): AppState = AppState(
@@ -121,6 +124,9 @@ object Json {
         dismissedSuggestions = o.optJSONArray("dismissed").strings(),
         aiReport = o.optString("aiReport"),
         aiReportDate = o.date("aiReportDate"),
+        aiDaily = o.optString("aiDaily"),
+        aiDailyDate = o.date("aiDailyDate"),
+        aiDailyOff = o.optBoolean("aiDailyOff", false),
         smsDevice = o.text("smsDevice"),
     )
 }

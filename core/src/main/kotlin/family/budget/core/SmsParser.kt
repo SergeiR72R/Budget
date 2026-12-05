@@ -64,6 +64,47 @@ object SmsParser {
             )
         }
 
+    const val REST_SUFFIX = "-rest"
+    const val REST_PAYEE = "Не перечислено в SMS"
+
+    /** Строка «остальные операции сообщения»: банк показал в SMS не всё («...»), см. [chain]. */
+    fun isRest(tx: Transaction): Boolean = tx.source == TxSource.SMS && tx.id.endsWith(REST_SUFFIX)
+
+    /**
+     * Сообщения по порядку получения (тело и день) -> операции. В длинном сообщении банк перечисляет
+     * две операции и ставит «...», а остаток пишет уже с учётом всех. Поэтому остатки двух сообщений подряд
+     * сверяются: разница, не объяснённая перечисленными операциями, становится отдельной строкой
+     * [REST_PAYEE] — иначе траты за день были бы занижены до следующей выписки.
+     * Для дней не позже [restAfter] такие строки не нужны: там всё уже есть в выписке.
+     */
+    fun chain(messages: List<Pair<String, LocalDate>>, restAfter: LocalDate? = null): List<Transaction> {
+        val out = ArrayList<Transaction>()
+        val seen = HashSet<String>()
+        val saldoByAccount = HashMap<String, Long>()
+        for ((body, day) in messages) {
+            val id = messageId(body, day)
+            if (!seen.add(id)) continue
+            out += toTransactions(body, day, id)
+            val entries = parse(body)
+            val saldo = entries.lastOrNull()?.balanceAfterCents ?: continue
+            val before = saldoByAccount.put(entries.last().accountSuffix.orEmpty(), saldo) ?: continue
+            val rest = saldo - before - entries.sumOf { it.amountCents }
+            if (rest == 0L || (restAfter != null && day <= restAfter)) continue
+            out += Transaction(
+                id = id + REST_SUFFIX,
+                date = day,
+                amountCents = rest,
+                payee = REST_PAYEE,
+                type = if (rest > 0) TxType.INCOMING_TRANSFER else TxType.UNKNOWN,
+                category = if (rest > 0) Category.INCOME else Category.OTHER,
+                categorySource = CategorySource.TYPE,
+                confidence = 1.0,
+                source = TxSource.SMS,
+            )
+        }
+        return out
+    }
+
     /**
      * Постоянный идентификатор сообщения: одно и то же SMS из истории и из входящего уведомления должно дать
      * один ключ. В тексте есть новый остаток, поэтому двух одинаковых сообщений не бывает; без остатка

@@ -9,6 +9,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,7 +31,7 @@ import java.time.LocalDate
 
 /** Раздел настроек «ИИ-помощник»: ключ, категории для неизвестных получателей и разбор месяца. */
 @Composable
-fun AiSection(state: AppState, ai: Ai, assistant: AiAssistant, today: LocalDate, unknownPayees: Int, onEditKey: () -> Unit) {
+fun AiSection(state: AppState, ai: Ai, assistant: AiAssistant, today: LocalDate, unknownPayees: Int, onEditKey: () -> Unit, onSetAutoAdvice: (Boolean) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var hasKey by remember { mutableStateOf(ai.hasKey) }
     var busy by remember { mutableStateOf(false) }
@@ -48,7 +50,7 @@ fun AiSection(state: AppState, ai: Ai, assistant: AiAssistant, today: LocalDate,
 
     Text("ИИ-помощник", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
     Text(
-        "Работает через Groq. Для категорий отправляются только названия магазинов и организаций с городом, для разбора месяца — только суммы по категориям. Имена, номер счёта и отдельные операции не отправляются.",
+        "Работает через Groq. Для категорий отправляются только названия магазинов и организаций с городом, для утреннего совета и разбора периода — только суммы по категориям. Имена, номер счёта и отдельные операции не отправляются.",
         style = MaterialTheme.typography.bodyMedium, color = muted,
     )
     if (!hasKey) {
@@ -59,11 +61,15 @@ fun AiSection(state: AppState, ai: Ai, assistant: AiAssistant, today: LocalDate,
         TextButton(onClick = onEditKey) { Text("Заменить ключ") }
         TextButton(onClick = { ai.setKey(null); hasKey = false }) { Text("Удалить ключ", color = MaterialTheme.colorScheme.error) }
     }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = !state.aiDailyOff, onCheckedChange = onSetAutoAdvice)
+        Text("Каждое утро спрашивать у Groq совет по тратам", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    }
     Button(enabled = !busy && unknownPayees > 0, onClick = { run { assistant.categorize() } }) {
         Text(if (unknownPayees > 0) "Определить категории: $unknownPayees" else "Неизвестных получателей нет")
     }
     OutlinedButton(enabled = !busy, onClick = { run { assistant.report(today); "Разбор готов — он показан ниже и на вкладке «Бюджет»." } }, modifier = Modifier.padding(vertical = 8.dp)) {
-        Text("Разбор месяца")
+        Text("Разбор периода")
     }
     if (busy) Text("Жду ответа ИИ…", style = MaterialTheme.typography.bodyMedium, color = muted)
     message?.let { (text, failed) ->

@@ -30,6 +30,12 @@ object Merge {
             local.aiReportDate == null -> remote
             else -> if (local.aiReportDate.isAfter(remote.aiReportDate)) local else remote
         }
+        val daily = when {
+            local.aiDailyDate == remote.aiDailyDate -> if (local.aiDaily != base.aiDaily) local else remote
+            remote.aiDailyDate == null -> local
+            local.aiDailyDate == null -> remote
+            else -> if (local.aiDailyDate.isAfter(remote.aiDailyDate)) local else remote
+        }
         return AppState(
             planned = planned,
             transactions = transactions,
@@ -45,6 +51,9 @@ object Merge {
             dismissedSuggestions = dismissed,
             aiReport = report.aiReport,
             aiReportDate = report.aiReportDate,
+            aiDaily = daily.aiDaily,
+            aiDailyDate = daily.aiDailyDate,
+            aiDailyOff = scalar(base.aiDailyOff, local.aiDailyOff, remote.aiDailyOff),
             smsDevice = scalar(base.smsDevice, local.smsDevice, remote.smsDevice),
         )
     }

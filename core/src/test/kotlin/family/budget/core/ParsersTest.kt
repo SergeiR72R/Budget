@@ -77,4 +77,41 @@ class ParsersTest {
         assertEquals(txs.map { it.id }, CsvParser.parse(csv).map { it.id })
         assertEquals(5, txs.map { it.id }.distinct().size)
     }
+
+    @Test fun smsBalancesRevealOperationsHiddenBehindDots() {
+        fun day(s: String) = LocalDate.parse(s)
+        val first = "Umsatzwecker:\nEasyPark .: -3,99 EUR\nGOOGLE.CL.: -4,84 EUR\n...\nNeuer Saldo zu Konto *1234: 1.712,19 EUR\nIhre Sparkasse"
+        val second = "Umsatzwecker:\nSBW-Betre.: -24,64 EUR\nNeuer Saldo zu Konto *1234: 1.687,55 EUR\nIhre Sparkasse"
+        val third = "Umsatzwecker:\nAMAZON. U.: -7,99 EUR\nAMAZON. X.: -7,22 EUR\n...\nNeuer Saldo zu Konto *1234: 1.553,19 EUR\nIhre Sparkasse"
+        val messages = listOf(first to day("2026-12-03"), second to day("2026-12-04"), third to day("2026-12-04"))
+        val txs = SmsParser.chain(messages)
+        // У первого сообщения нет предыдущего остатка — сверять не с чем. Второе сходится до цента.
+        // В третьем остаток упал на 134,36, а названо 15,21: остальные 119,15 — отдельной строкой.
+        assertEquals(listOf(-399L, -484, -2_464, -799, -722, -11_915), txs.map { it.amountCents })
+        val rest = txs.last()
+        assertTrue(SmsParser.isRest(rest))
+        assertEquals(SmsParser.REST_PAYEE, rest.payee)
+        assertEquals(Category.OTHER, rest.category)
+        assertFalse(rest.needsReview)
+        assertEquals(1, txs.count(SmsParser::isRest))
+        // Повторное чтение тех же сообщений даёт те же идентификаторы; дубликат в списке не создаёт ложной разницы.
+        assertEquals(txs, SmsParser.chain(messages + (third to day("2026-12-04"))))
+        // Дни, покрытые выпиской, не сверяются.
+        assertTrue(SmsParser.chain(messages, restAfter = day("2026-12-04")).none(SmsParser::isRest))
+
+        // В журнале строка остаётся как есть, а после выписки за этот день исчезает: там уже настоящие операции.
+        val ledger = Ledger.add(emptyList(), txs, emptyList()).transactions
+        assertEquals(Category.OTHER, ledger.single(SmsParser::isRest).category)
+        val statement = listOf(
+            Transaction("c1", day("2026-12-04"), -9_397, "WWW.AMAZON.DE", type = TxType.CARD, source = TxSource.CSV),
+            Transaction("c2", day("2026-12-04"), -2_518, "ALDI SE U. CO. KG", type = TxType.CARD, source = TxSource.CSV),
+        )
+        val after = Ledger.add(ledger, statement, emptyList()).transactions
+        assertTrue(after.none(SmsParser::isRest))
+        assertEquals(7, after.size)
+        // Поступление, не названное в SMS, — тоже разница остатков, но со знаком плюс.
+        val income = SmsParser.chain(listOf(second to day("2026-12-04"), "Umsatzwecker:\nREWE SAGT.: -10,00 EUR\n...\nNeuer Saldo zu Konto *1234: 1.977,55 EUR" to day("2026-12-05")))
+        assertEquals(30_000, income.last().amountCents)
+        assertEquals(Category.INCOME, income.last().category)
+    }
 }

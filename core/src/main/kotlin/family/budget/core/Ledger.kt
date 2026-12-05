@@ -54,7 +54,7 @@ object Ledger {
         var skipped = 0
         for (raw in incoming.sortedBy { it.date }) {
             if (raw.id in ids) { skipped++; continue }
-            val tx = fromHistory(categorizer.apply(raw), list)
+            val tx = if (SmsParser.isRest(raw)) raw else fromHistory(categorizer.apply(raw), list)
             val duplicate = Matcher.findDuplicate(tx, list)
             val result = if (duplicate != null) {
                 merged++
@@ -68,6 +68,9 @@ object Ledger {
             if (duplicate != null) list[list.indexOfFirst { it.id == duplicate.id }] = linked else list += linked
             ids += listOfNotNull(linked.id, linked.altId)
         }
+        // Выписка перечисляет все операции: строки «не перечислено в SMS» за покрытые ею дни больше не нужны.
+        val covered = incoming.filter { it.source == TxSource.CSV && !it.pending }.maxOfOrNull { it.date }
+        if (covered != null) list.removeAll { SmsParser.isRest(it) && it.date <= covered && it.plannedId == null }
         return ImportResult(list.sortedByDescending { it.date }, added, merged, skipped)
     }
 

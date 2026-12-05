@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import family.budget.app.data.AppState
 import family.budget.core.Budget
 import family.budget.core.DayPoint
+import family.budget.core.DailyInsight
 import family.budget.core.Forecast
 import family.budget.core.ForecastEngine
 import family.budget.core.Money
@@ -68,6 +69,9 @@ fun HomeScreen(
     smsElsewhere: Boolean = false,
     onOpenJournal: () -> Unit = {},
     onPlanPayment: () -> Unit = {},
+    /** Утренний разбор динамики трат; null — истории пока мало. */
+    insight: DailyInsight? = null,
+    onOpenDynamics: () -> Unit = {},
 ) {
     val today = forecast.today
     var editBalance by remember { mutableStateOf(false) }
@@ -221,6 +225,7 @@ fun HomeScreen(
                     }
                 }
             }
+            if (insight != null) item { MorningCard(insight, state, onOpenDynamics) }
             item {
                 Text("Прогноз на 45 дней", style = MaterialTheme.typography.titleMedium)
                 BalanceChart(forecast, days = 45, modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp), selected = chartDay, onSelect = { chartDay = it })

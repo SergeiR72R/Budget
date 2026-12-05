@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +38,9 @@ import family.budget.app.ai.Ai
 import family.budget.app.ai.AiAssistant
 import family.budget.app.data.Repository
 import kotlinx.coroutines.Dispatchers
+import family.budget.app.notify.DailyWorker
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 enum class Tab(val title: String, val icon: ImageVector) {
@@ -83,14 +86,28 @@ fun BudgetTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab: Tab = Tab.HOME, ai: Ai? = null, sync: SyncEngine? = null) {
+fun AppRoot(
+    repository: Repository,
+    today: LocalDate = LocalDate.now(),
+    startTab: Tab = Tab.HOME,
+    ai: Ai? = null,
+    sync: SyncEngine? = null,
+    /** При открытии запросить у ИИ совет на сегодня, если утренняя проверка ещё не успела. */
+    autoAdvice: Boolean = false,
+) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(startTab) }
     // Журнал всех операций открывается поверх вкладки; нажатие на любую вкладку его закрывает.
     var journal by rememberSaveable { mutableStateOf(false) }
     var createOneTime by rememberSaveable { mutableStateOf(false) }
+    // Экран «Динамика трат» тоже открывается поверх вкладки.
+    var dynamics by rememberSaveable { mutableStateOf(false) }
     val forecast = remember(state, today) { repository.forecast(state, today) }
+    val insight = remember(state, today) { repository.insight(state, today) }
     val assistant = remember(ai) { ai?.let { AiAssistant(repository, it) } }
+    LaunchedEffect(autoAdvice, today) {
+        if (autoAdvice && ai != null) withContext(Dispatchers.IO) { runCatching { DailyWorker.advise(repository, ai, today) } }
+    }
     val context = LocalContext.current
     var smsConnected by remember { mutableStateOf(SmsInbox.hasPermission(context)) }
     // На втором телефоне семьи SMS не нужны: данные приходят синхронизацией.
@@ -117,7 +134,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                     val badge = if (t == Tab.RECURRING && state.suggestions.isNotEmpty()) " (${state.suggestions.size})" else ""
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; journal = false },
+                        onClick = { tab = t; journal = false; dynamics = false },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(t.title + badge) },
                     )
@@ -129,6 +146,15 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
             JournalScreen(
                 state, today, padding, onBack = { journal = false }, onSetCategory = repository::setCategory,
                 onLink = { ids, plannedId, date, partial -> repository.linkToPlanned(ids, plannedId, date, partial) }, onUnlink = repository::unlink,
+            )
+            return@Scaffold
+        }
+        if (dynamics) {
+            DynamicsScreen(
+                state, insight, today, padding, onBack = { dynamics = false },
+                prompt = { kind, question -> repository.prompt(kind, state, today, question) },
+                assistant = assistant?.takeIf { ai?.hasKey == true },
+                onSetAutoAdvice = { repository.setAiDailyOff(!it) },
             )
             return@Scaffold
         }
@@ -150,6 +176,8 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 },
                 onOpenCalendar = { tab = Tab.CALENDAR },
                 onPlanPayment = { createOneTime = true; tab = Tab.RECURRING },
+                insight = insight,
+                onOpenDynamics = { dynamics = true },
             )
             Tab.BUDGET -> BudgetScreen(
                 state, repository.period(state, today), remember(state, today) { repository.progress(state, today) }, today, padding,
@@ -158,6 +186,8 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onSetCategory = repository::setCategory,
                 onOpenJournal = { journal = true },
                 spendableCents = remember(state, today) { repository.spendable(state, today) }.takeIf { it < Long.MAX_VALUE / 8 },
+                insight = insight,
+                onOpenDynamics = { dynamics = true },
             )
             Tab.CALENDAR -> CalendarScreen(forecast, padding, balanceKnown = state.balanceDate != null)
             Tab.RECURRING -> RecurringScreen(
@@ -182,6 +212,7 @@ fun AppRoot(repository: Repository, today: LocalDate = LocalDate.now(), startTab
                 onImported = { tab = Tab.RECURRING },
                 sync = sync,
                 smsElsewhere = smsElsewhere,
+                onSetAutoAdvice = { repository.setAiDailyOff(!it) },
             )
         }
     }

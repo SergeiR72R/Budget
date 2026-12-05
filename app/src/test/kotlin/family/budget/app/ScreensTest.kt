@@ -308,7 +308,7 @@ class ScreensTest {
         // Неуверенный ответ остаётся подсказкой: операция по-прежнему ждёт проверки.
         assertTrue(state.transactions.first { it.id == "c" }.needsReview)
 
-        compose.onNodeWithText("Разбор месяца").performScrollTo().performClick()
+        compose.onNodeWithText("Разбор периода").performScrollTo().performClick()
         compose.waitUntil(5_000) { repo.state.value.aiReport.isNotEmpty() }
         assertTrue("Кафе и досуг: 30.00 / 100.00" in ai.prompts[1])
         assertTrue("KIOSK" !in ai.prompts[1] && "Mustermann" !in ai.prompts[1])
@@ -323,6 +323,120 @@ class ScreensTest {
         File("build/outputs/ai/categories.json").writeText(Groq.requestBody(ai.prompts[0]))
         File("build/outputs/ai/report.json").writeText(Groq.requestBody(ai.prompts[1]))
         assertEquals("ok", Groq.content("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"))
+    }
+
+    /**
+     * История трат на пять периодов от зарплаты до зарплаты: продукты каждый день (после зарплаты больше),
+     * онлайн-покупка раз в пять дней, кафе раз в неделю. В текущем периоде онлайн-покупки по [onlineNow] центов.
+     */
+    private fun spendingHistory(onlineNow: Long): List<Transaction> {
+        var n = 0
+        fun buy(date: LocalDate, cents: Long, category: Category, payee: String) =
+            Transaction("h${n++}", date, -cents, payee, type = TxType.CARD, category = category, categorySource = CategorySource.RULE_PAYEE, confidence = 1.0, source = TxSource.CSV)
+        val starts = listOf("2026-06-25", "2026-07-25", "2026-08-25", "2026-09-25", "2026-10-25", "2026-11-25").map(::d)
+        return (starts + today).zipWithNext().flatMapIndexed { index, (from, to) ->
+            val current = index == starts.size - 1
+            generateSequence(from) { it.plusDays(1) }.takeWhile { it < to }.flatMap { date ->
+                val i = (date.toEpochDay() - from.toEpochDay()).toInt()
+                listOfNotNull(
+                    buy(date, if (i < 10) 3_200L + index * 100 else 1_100, Category.GROCERIES, "REWE Markt 4711"),
+                    if (i % 5 == 0) buy(date, if (current) onlineNow else 2_500L + index * 200, Category.ONLINE, "AMAZON. AB1CD2EF3") else null,
+                    if (i % 7 == 3) buy(date, 1_800L + index * 300, Category.LEISURE, "CAFE AM MARKT") else null,
+                )
+            }.toList()
+        } + buy(d("2026-06-20"), 900, Category.GROCERIES, "REWE Markt 4711")
+    }
+
+    @Test fun morningInsightComparesSpendingWithTheUsual() {
+        val settled = setOf("rent@2026-11-28", "loan@2026-12-01", "card@2026-11-30")
+        val limits = mapOf(Category.GROCERIES to 60_000L, Category.ONLINE to 15_000L)
+        val repo = repository(AppState(planned = plan, transactions = spendingHistory(onlineNow = 9_000), balanceCents = 250_000, balanceDate = today, limits = limits, manualSettled = settled))
+        val ai = FakeAi(mutableListOf(
+            "- Онлайн-покупки уже выше обычного: до зарплаты лучше не больше 50 €.\n- На сегодня разумно потратить до 40 €.",
+            "- Проще всего сэкономить на онлайн-покупках: около 100 €.",
+        )).apply { hasKey = true }
+        val insight = repo.insight(repo.state.value, today)!!
+        assertEquals(8, insight.day)
+        assertEquals(5, insight.periods)
+
+        // Приложение открыли утром: совет ИИ запрашивается сам, один раз за день.
+        compose.setContent { BudgetTheme { AppRoot(repo, today, ai = ai, autoAdvice = true) } }
+        compose.waitUntil(5_000) { repo.state.value.aiDailyDate == today }
+        assertEquals(1, ai.prompts.size)
+        assertTrue("3–4 коротких совета на сегодня" in ai.prompts[0])
+        assertTrue("- Онлайн-покупки: 180 / " in ai.prompts[0], ai.prompts[0])
+        // В запросе только суммы по категориям — без названий магазинов.
+        assertTrue(listOf("REWE", "AMAZON", "CAFE").none { it in ai.prompts[0] })
+        assertTrue(!family.budget.app.notify.DailyWorker.advise(repo, ai, today))
+
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Утренний разбор", substring = true))
+        compose.onNodeWithText(insight.headline).assertExists()
+        compose.onNodeWithText("Совет ИИ").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Динамика трат подробно"))
+        shoot("40-home-morning")
+
+        compose.onNodeWithText("Динамика трат подробно").performClick()
+        compose.onNodeWithContentDescription("График динамики трат").assertExists()
+        compose.onNodeWithText("прошло 8 дн. из 30", substring = true).assertExists()
+        shoot("41-dynamics")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("выше обычного на", substring = true))
+        shoot("42-dynamics-categories")
+
+        // Готовый запрос можно скопировать и вставить в любой чат.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Скопировать запрос на сегодня"))
+        compose.onNodeWithText("Скопировать запрос на сегодня").performClick()
+        compose.onNodeWithText("Запрос скопирован", substring = true).assertExists()
+        val clipboard = ApplicationProvider.getApplicationContext<Application>().getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals(repo.prompt(family.budget.app.data.PromptKind.DAILY, repo.state.value, today), clipboard.primaryClip!!.getItemAt(0).text.toString())
+
+        // Свой вопрос уходит вместе с теми же актуальными данными.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Свой вопрос"))
+        compose.onNodeWithText("Свой вопрос").performTextReplacement("На чём сэкономить 100 евро?")
+        compose.onNodeWithText("Спросить").performScrollTo().performClick()
+        compose.waitUntil(5_000) { ai.prompts.size == 2 }
+        assertTrue("Вопрос: На чём сэкономить 100 евро?" in ai.prompts[1] && "- Продукты: " in ai.prompts[1])
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ответ ИИ"))
+        shoot("43-dynamics-ai")
+
+        // Автозапрос можно выключить; настройка уезжает и на второй телефон.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Каждое утро спрашивать совет у Groq"))
+        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        assertTrue(repo.state.value.aiDailyOff)
+        assertEquals(repo.state.value, Json.state(JSONObject(File(tmp.root, "state.json").readText())))
+        assertTrue(!family.budget.app.notify.DailyWorker.advise(repo, ai, today.plusDays(1)))
+
+        compose.onNodeWithText("Бюджет").performClick()
+        compose.onNodeWithText("Динамика трат:", substring = true).assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("обычно к этому дню", substring = true))
+        shoot("44-budget-usual")
+    }
+
+    @Test fun smsBalanceRevealsWhatTheBankDidNotList() {
+        val repo = repository(AppState(planned = plan, balanceCents = 171_219, balanceDate = d("2026-12-02")))
+        repo.importSms(listOf(
+            sms("2026-12-02T12:00:00", """
+                Umsatzwecker:
+                SBW-Betre.: -24,64 EUR
+                Neuer Saldo zu Konto *1234: 1.687,55 EUR
+                Ihre Sparkasse
+            """),
+            sms("2026-12-03T09:30:00", """
+                Umsatzwecker:
+                AMAZON. U.: -7,99 EUR
+                AMAZON. X.: -7,22 EUR
+                ...
+                Neuer Saldo zu Konto *1234: 1.553,19 EUR
+                Ihre Sparkasse
+            """),
+        ), zone)
+        // Остаток упал на 134,36 €, а в SMS названо 15,21 €: разница видна отдельной строкой и входит в траты дня.
+        val rest = repo.state.value.transactions.single { it.payee == "Не перечислено в SMS" }
+        assertEquals(-11_915, rest.amountCents)
+        assertEquals(today, rest.date)
+        assertEquals(155_319, repo.state.value.balanceCents)
+        assertEquals(4, repo.state.value.transactions.size)
+        compose.setContent { BudgetTheme { AppRoot(repo, today) } }
+        compose.onNodeWithText("Сегодня уже потрачено 134,36\u00a0€").assertExists()
     }
 
     @Test fun presetIsUsedOnlyWhileTheAppIsEmpty() {

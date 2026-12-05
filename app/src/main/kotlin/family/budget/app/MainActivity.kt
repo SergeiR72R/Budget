@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
             runCatching { app.preset?.cloud?.let { app.sync.connectPreset(it.email, it.password) } }
             if (firstRun) runOnUiThread { askFirstPermissions() }
         }
-        setContent { BudgetTheme { AppRoot(app.repository, ai = ai, sync = app.sync) } }
+        setContent { BudgetTheme { AppRoot(app.repository, ai = ai, sync = app.sync, autoAdvice = true) } }
     }
 
     /** Разрешения спрашиваем сразу: SMS — только на телефоне, который их читает, уведомления — на обоих. */

@@ -43,6 +43,7 @@ import family.budget.core.Matcher
 import family.budget.core.Money
 import family.budget.core.PaymentState
 import family.budget.core.Planned
+import family.budget.core.SmsParser
 import family.budget.core.restAfter
 import family.budget.core.Transaction
 import family.budget.core.TxSource
@@ -382,6 +383,12 @@ private fun OperationDetails(
         )
         Text(tx.payee.substringBefore('/').ifBlank { "Без названия" }, style = MaterialTheme.typography.titleLarge)
         if (tx.pending && tx.altId == null) Text("Предварительная операция: банк её ещё не провёл.", style = MaterialTheme.typography.bodySmall, color = Amber)
+        if (SmsParser.isRest(tx)) {
+            Text(
+                "Банк перечислил в SMS не все операции («...»). Это разница между остатками в двух сообщениях подряд — сумма того, что в них не названо. После загрузки выписки строка заменится настоящими операциями.",
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+        }
 
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             CategoryBadge(tx.category)
